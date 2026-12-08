@@ -4,13 +4,13 @@
 // external module scripts. Requires d3 to be loaded first.
 (function () {
 'use strict';
- 
+
 // If anything goes wrong, show the real error on the page instead of a blank screen / generic "Script error".
 window.addEventListener('error', e => {
   const box = document.getElementById('loadError');
   if (box) { box.textContent = 'Something went wrong: ' + (e.message || 'unknown error') + (e.lineno ? ` (line ${e.lineno})` : ''); box.classList.remove('hidden'); }
 });
- 
+
 // =====================================================================
 // Firebase — same project/collection layout as ../lib/firebase.js
 // (docs live at artifacts/<appId>/public/data/<collection>).
@@ -36,7 +36,7 @@ const FOOD_API_URL = "https://pfc-foods.qxzvry.workers.dev";
 // Google accounts that may change or delete any saved food (yours). After you sign in, Settings shows your account id:
 // paste it here AND in firestore.rules (isAdmin). Everyone else can only change the foods they added themselves.
 const ADMIN_UIDS = ['cT7yAN2LlwgRVdmx53zofh3wq3d2'];
- 
+
 const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
 const CATEGORY_COLORS = {
   'Beverages': ['#4c8df6', '#fff'], 'Carbs and flours': ['#d9b26a', '#000'], 'Condiments': ['#8e8e93', '#fff'],
@@ -47,7 +47,7 @@ const CATEGORY_COLORS = {
   'Fast food': ['#7c5cd6', '#fff'], 'Search results': ['#1c1c1e', '#fff'],
 };
 const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
- 
+
 // ---------- Carb guideline (chosen with the gear button; remembered in a cookie) ----------
 // Each option: carb limit (% of calories) and the paper it comes from. The "close" band runs to limit + 10.
 const GUIDELINES = {
@@ -85,12 +85,49 @@ function statusHtml(carbsPercent) {
   if (z === 'warn') return [z, `<b>Close to guideline of ${g} carbs</b><span class="sub">Within ${G}–${G + 10}% carbs</span>`];
   return [z, `<b>Within guideline of ${g} carbs</b>`];
 }
- 
- 
+
+
 const $ = id => document.getElementById(id);
 const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+// The vendor (restaurant or brand) of a food, shown in small text under its name. USDA names carry brands in capitals,
+// e.g. "Cereals ready-to-eat, KELLOGG, KELLOGG'S RAISIN BRAN" or "McDONALD'S, BIG MAC".
+function brandInName(name) {
+  for (const part of String(name || '').split(',').map(x => x.trim())) {
+    const letters = part.replace(/[^A-Za-z]/g, '');
+    if (letters.length >= 3 && letters.replace(/[^A-Z]/g, '').length / letters.length >= 0.75 && !/^(NFS|NS|USDA|UPC|RTE|RTD)$/.test(letters)) return part;
+  }
+  return '';
+}
+const vendorOf = d => (d && (d.vendor || brandInName(d.name))) || '';
+// A food's name without its vendor, since the vendor shows underneath: "McDONALD'S, BIG MAC" -> "Big Mac",
+// "Kirkland Signature Almonds" (vendor Kirkland Signature) -> "Almonds", "Fage – Greek Yogurt" -> "Greek Yogurt".
+function shownName(name, vendor) {
+  const n = String(name || '');
+  const key = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^the/, '');
+  const vk = key(vendor);
+  if (!vk) return n;
+  let out = n.replace(/\s*\(([^)]*)\)\s*$/, (m, b) => key(b) === vk ? '' : m);
+  const dash = out.split(/\s+[–—-]\s+/);
+  if (dash.length > 1 && key(dash[0]) === vk) out = dash.slice(1).join(' – ');
+  const parts = out.split(',').map(x => x.trim()).filter(Boolean);
+  const kept = parts.filter(x => key(x) !== vk);
+  if (kept.length && kept.length < parts.length) out = kept.join(', ');
+  else {
+    const words = out.split(/\s+/);
+    for (let k = 1; k <= Math.min(4, words.length - 1); k++) {
+      if (key(words.slice(0, k).join(' ')) === vk) { out = words.slice(k).join(' ').replace(/^[\s,:–—-]+/, ''); break; }
+    }
+  }
+  // names in capitals (USDA brand foods) read better in normal case once the brand is gone
+  const caps = x => { const l = x.replace(/\([^)]*\)/g, '').replace(/[^A-Za-z]/g, ''); return l.length >= 3 && l.replace(/[^A-Z]/g, '').length / l.length >= 0.75; };
+  const title = x => x.toLowerCase().replace(/(^|[\s\-\/(&])([a-z])/g, (m, a, c) => a + c.toUpperCase());
+  out = out.split(', ').map(x => caps(x) ? title(x) : x).join(', ');
+  return out.trim() || n;
+}
+const vendorHtml = v => v ? `<span class="vendor">${esc(v)}</span>` : '';
+const itemUrl = u => /^https?:\/\//.test(u || '') ? u : `https://fastfoodnutrition.org${u || ''}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
- 
+
 // ---------- Firebase store ----------
 // Reading needs no sign-in (Firestore rules allow public reads). Saving needs a Google sign-in; each saved food
 // records who added it (createdBy: {uid, name}) and who last changed it (updatedBy). Email addresses are never stored.
@@ -146,6 +183,7 @@ function renderAccount() {
   const id = $('accountId');
   if (id) id.innerHTML = u ? `Your account id: <code>${esc(u.uid)}</code>${isAdmin(u) ? ' (admin)' : ''}. Paste it into ADMIN_UIDS (foods_config.js) and firestore.rules to manage every food.` : '';
   if (typeof updateSaveState === 'function') updateSaveState();
+  if (typeof mapReady !== 'undefined' && mapReady) updateTable();
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('.account [data-act]');
@@ -153,8 +191,26 @@ document.addEventListener('click', async e => {
   try { if (b.dataset.act === 'signin') await signIn(); else await signOutNow(); }
   catch (err) { console.error(err); alert(err.message); }
 });
+// ---------- Category changes by an admin ----------
+// Kept in Firebase (one document: overrides/categories, map of food key -> {k: category, by, at}), apart from the food data,
+// so they survive every data refresh. Keys are stable ids: food:<Firebase id>, usda:<USDA id>, off:<barcode>.
+let catOverrides = {};
+let overridesLoaded = null;
+function overridesRef() { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', 'overrides', 'categories'); }
+function loadOverrides() {
+  if (!overridesLoaded) {
+    overridesLoaded = (async () => {
+      await store.ready;
+      const snap = await store.fs.getDoc(overridesRef());
+      catOverrides = snap.exists() ? (snap.data().map || {}) : {};
+    })().catch(err => { console.warn('Category changes not loaded:', err); catOverrides = {}; });
+  }
+  return overridesLoaded;
+}
+const catOf = (key, dflt) => (key && catOverrides[key] && catOverrides[key].k) || dflt;
 async function loadFoods() {
   await store.ready;
+  await loadOverrides();
   const snap = await store.fs.getDocs(store.col);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
@@ -319,12 +375,12 @@ async function saveFood(food) {
   return ref.id;
 }
 function onFoodsChanged() { if (mapReady) { updateOpacity(); updateGraphics(); renderCategoryButtons(); } }
- 
+
 function toast(el, msg, isErr = false, ms = 5000) {
   el.textContent = msg; el.className = el.className.replace(/\b(hidden|err)\b/g, '').trim() + (isErr ? ' err' : '');
   clearTimeout(el._t); if (ms) el._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
- 
+
 // ---------- Shared donut ----------
 function drawDonut(canvas, data, colors, centerLabel, size = 176) {
   const ctx = canvas.getContext('2d');
@@ -364,7 +420,7 @@ function macroSplit(p, f, c, fbr, net) {
   const pct = v => kcal === 0 ? 0 : v / kcal * 100;
   return { proteinPercent: pct(p * 4), fatPercent: pct(f * 9), carbsPercent: pct(ec * 4), kcal };
 }
- 
+
 // =====================================================================
 // Tabs
 // =====================================================================
@@ -379,7 +435,7 @@ function tabFromUrl() {
 const TAB_TITLES = { calc: 'PFC calculator', map: 'Food map', scan: 'Food barcode scanner' };
 const TAB_SUBTITLES = {
   calc: 'Determines protein, fat, and carb percentages',
-  map: 'See protein, fat, and carb of common foods',
+  map: 'See protein, fat, and carbs of food items',
   scan: 'Scan a food barcode to get protein, fat, and carb',
 };
 // some file viewers (e.g. previews inside other apps) block changing the URL; never let that stop the page
@@ -408,18 +464,18 @@ TABS.forEach(t => $('tabbtn-' + t).addEventListener('click', () => {
 // Back/Forward, or editing the #tab in the address bar
 window.addEventListener('popstate', () => showTab(tabFromUrl()));
 window.addEventListener('hashchange', () => showTab(tabFromUrl()));
- 
+
 // =====================================================================
 // Calculator
 // =====================================================================
 const calc = {
   fat: $('fat'), carbs: $('carbs'), fiber: $('fiber'), protein: $('protein'),
-  name: $('foodName'), category: $('foodCategory'), basis: $('foodBasis'), serving: $('servingGrams'),
+  name: $('foodName'), vendor: $('foodVendor'), category: $('foodCategory'), basis: $('foodBasis'), serving: $('servingGrams'),
   save: $('saveButton'),
 };
 let isNetCarbs = false;
 CATEGORIES.forEach(c => calc.category.add(new Option(c, c)));
- 
+
 function updateCalc() {
   const m = macroSplit(num(calc.protein.value), num(calc.fat.value), num(calc.carbs.value), num(calc.fiber.value), isNetCarbs);
   const donutSize = window.matchMedia('(max-width: 600px)').matches ? 124 : 176;   // smaller beside the legend on phones
@@ -441,7 +497,7 @@ function updateSaveState() {
   calc.save.disabled = calc.name.value.trim() === '';
   calc.save.textContent = store.user ? 'Save' : 'Sign in to save';
 }
- 
+
 [calc.fat, calc.carbs, calc.fiber, calc.protein].forEach(inp => {
   // select the whole value on tap, so typing replaces the 0 instead of appending to it (iPhone-friendly)
   inp.addEventListener('focus', () => setTimeout(() => { try { inp.select(); } catch (_) {} }, 0));
@@ -456,7 +512,7 @@ $('toggleButton').addEventListener('click', function () {
   this.textContent = isNetCarbs ? 'Show total carbs' : 'Show net carbs';
   updateCalc();
 });
- 
+
 calc.save.addEventListener('click', async () => {
   const name = calc.name.value.trim();
   if (!name) return;
@@ -470,6 +526,7 @@ calc.save.addEventListener('click', async () => {
   }
   const food = {
     name, category: calc.category.value,
+    ...(calc.vendor.value.trim() ? { vendor: calc.vendor.value.trim() } : {}),
     portion: calc.basis.value === 'serving' ? '1 serving' : (pw ? '1 serving' : '100 g'),
     pw, p: +p.toFixed(4), f: +f.toFixed(4), c: +c.toFixed(4), fbr: +fbr.toFixed(4), g: 0,
     // entered per serving with no weight: values are per serving, pw unknown
@@ -489,10 +546,10 @@ calc.save.addEventListener('click', async () => {
 });
 // typing in the calculator by hand clears scan provenance
 [calc.name].forEach(i => i.addEventListener('input', () => { calc.source = null; calc.barcode = null; }));
- 
+
 updateCalc();
 updateSaveState();
- 
+
 // =====================================================================
 // Food map  (ported from food.html; data now comes from Firebase)
 // =====================================================================
@@ -536,7 +593,9 @@ async function ensureOFF() {
 async function ensureUSDA() {
   if (!usdaFoods) {
     const raw = await loadUSDA();
-    usdaFoods = raw.map(r => enrich({ name: r.n, category: r.k, portion: r.w ? r.s : '100 g', pw: r.w || null, p: r.p, f: r.f, c: r.c,
+    await loadOverrides();
+    usdaFoods = raw.map(r => enrich({ name: r.n, category: catOf('usda:' + r.id, r.k), origCategory: r.k, okey: 'usda:' + r.id,
+      portion: r.w ? r.s : '100 g', pw: r.w || null, p: r.p, f: r.f, c: r.c,
       fbr: r.fb || 0, g: 0, servingOnly: false, source: 'USDA FoodData Central', usdaId: r.id }));
   }
   return usdaFoods;
@@ -548,12 +607,13 @@ let foodsLoaded = null;
 let mapReady = false;
 let showPerServing = true, showNetCarbs = true, showShapeMap = 'triangle';
 let highlightFood = null, showCategory = 'Show all';
+let scrollToPicked = false;   // set when a circle is clicked, so the table scrolls to its row
 let sortState = { col: 0, asc: true };
 const lo_opacity = 0.05, mid_opacity = 0.2;
 const width = 700, height = 600;
 const R = 200 / Math.sqrt(6);
 const ax1 = 0, ay1 = 2 / Math.sqrt(6) * 100, ax2 = 1 / Math.sqrt(2) * 100, ay2 = -1 / Math.sqrt(6) * 100;
- 
+
 function circCoords(cPct, pPct) {
   let ang = cPct === 0 ? 60 : Math.atan2(Math.sqrt(1 - (cPct / 100) ** 2), cPct / 100) * 180 / Math.PI;
   ang = cPct === 100 ? 0 : ang * (2 * (pPct / (100 - cPct)) - 1);
@@ -586,7 +646,10 @@ function enrich(d) {
 }
 function ensureFoodsLoaded() {
   if (!foodsLoaded) {
-    foodsLoaded = loadFoods().then(rows => { baseFoods = rows.map(enrich); setFoods(); return foods; });
+    foodsLoaded = loadFoods().then(rows => {
+      baseFoods = rows.map(r => enrich({ ...r, okey: 'food:' + r.id, origCategory: r.category, category: catOf('food:' + r.id, r.category) }));
+      setFoods(); return foods;
+    });
     foodsLoaded.catch(() => { foodsLoaded = null; });
   }
   return foodsLoaded;
@@ -610,7 +673,7 @@ async function ensureMap(force = false) {
   updateGraphics();
 }
 $('reloadFoods').addEventListener('click', () => { highlightFood = null; ensureMap(true); });
- 
+
 const svg = d3.select('#chart').append('svg').attr('viewBox', `0 0 ${width} ${height}`);
 function setLabels() {
   $('toggle_shapemap').textContent = { triangle: 'Triangle map', circle: 'Circle map', square: 'Square map' }[showShapeMap];
@@ -623,12 +686,12 @@ $('toggle_shapemap').addEventListener('click', () => {
 $('toggle_perserving').addEventListener('click', () => { showPerServing = !showPerServing; setLabels(); updateGraphics(); });
 $('toggle_netcarbs').addEventListener('click', () => { showNetCarbs = !showNetCarbs; setLabels(); updateGraphics(); });
 setLabels();
- 
+
 // one restaurant's menu row -> a food like the others (values per 100 g when the weight is known, else per serving)
 function fastFoodRow(it, restaurantName) {
   const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
   return { name: it.n, category: 'Fast food', portion: it.s || '1 serving', pw: w, p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k,
-    fbr: Math.min(num(it.fb), num(it.c)) * k, g: 0, servingOnly: !w, source: restaurantName, section: it.k || '' };
+    fbr: Math.min(num(it.fb), num(it.c)) * k, g: 0, servingOnly: !w, source: restaurantName, vendor: restaurantName, section: it.k || '', note: it.note || '' };
 }
 async function loadRestaurant(id) {
   if (!ffCache[id]) {
@@ -646,6 +709,19 @@ async function selectCategory(cat) {
   }
   setFoods(); renderCategoryButtons(); updateOpacity(); updateGraphics();
 }
+// Mixed dishes are drawn as a little color wheel (a mix of everything), on the buttons and on the map
+const WHEEL = ['#e5484d', '#ff9f0a', '#f5cc2a', '#34c759', '#4c8df6', '#8e5bd6'];
+const COLOR_WHEEL_CSS = `conic-gradient(${WHEEL.join(', ')}, ${WHEEL[0]})`;
+const fillOf = d => d.category === 'Mixed dishes' ? 'url(#mixedWheel)' : d.color;
+function addWheelPattern() {
+  const pat = svg.append('defs').append('pattern').attr('id', 'mixedWheel')
+    .attr('patternUnits', 'objectBoundingBox').attr('patternContentUnits', 'objectBoundingBox').attr('width', 1).attr('height', 1);
+  WHEEL.forEach((c, i) => {
+    const a0 = (i / WHEEL.length) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / WHEEL.length) * 2 * Math.PI - Math.PI / 2;
+    pat.append('path').attr('fill', c)
+      .attr('d', `M0.5,0.5 L${0.5 + 0.5 * Math.cos(a0)},${0.5 + 0.5 * Math.sin(a0)} A0.5,0.5 0 0 1 ${0.5 + 0.5 * Math.cos(a1)},${0.5 + 0.5 * Math.sin(a1)} Z`);
+  });
+}
 function renderCategoryButtons(loading = false) {
   const box = $('category-container');
   const counts = d3.rollup(foods, v => v.length, d => d.category);
@@ -654,12 +730,12 @@ function renderCategoryButtons(loading = false) {
   if (counts.get('Search results') || showCategory === 'Search results') cats.push('Search results');
   const ffTotal = d3.sum(restaurants, r => r.count || 0);
   box.innerHTML = '';
-  [['Show all', 'conic-gradient(#e5484d, #ff9f0a, #f5cc2a, #34c759, #4c8df6, #a2673f, #e5484d)'], ...cats.map(c => [c, CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
+  [['Show all', 'transparent'], ...cats.map(c => [c, c === 'Mixed dishes' ? COLOR_WHEEL_CSS : CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'category-button' + (cat === showCategory ? ' checked' : '');
     b.dataset.cat = cat;
     const n = cat === 'Show all' ? foods.length - (showCategory === 'Fast food' ? ffFoods.length : 0) : cat === 'Fast food' ? ffTotal : (counts.get(cat) || 0);
-    b.innerHTML = `<span class="cat-dot" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
+    b.innerHTML = `<span class="cat-dot${cat === 'Show all' ? ' all' : ''}" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
     b.addEventListener('click', () => selectCategory(showCategory === cat ? 'Show all' : cat));
     box.appendChild(b);
   });
@@ -691,20 +767,27 @@ function pos(d) {
   return [d['sqr_x' + k], d['sqr_y' + k]];
 }
 function sizeOf(d) { return showNetCarbs ? (showPerServing ? d.size_serving_net : d.size_net) : (showPerServing ? d.size_serving : d.size); }
- 
+
 function updateGraphics() { updateBubbleChart(); updateTable(); }
- 
+
 function updateBubbleChart() {
-  const xDom = showShapeMap === 'circle' ? [-R * Math.sin(Math.PI / 3), R * Math.sin(Math.PI / 3)] : [-ax2, ax2];
+  const xDom = showShapeMap === 'circle' ? [-R, R] : [-ax2, ax2];
   const yDom = showShapeMap === 'circle' ? [-R, R] : [ay2, ay1];
+  // circle and triangle use the same scale across and up, so the circle is round and the triangle equilateral;
+  // the drawing is 500 wide and the picture's height follows the shape (the square map fills a 500 x 500 box)
+  const plotW = width - 200, xSpan = xDom[1] - xDom[0], ySpan = yDom[1] - yDom[0];
+  const plotH = showShapeMap === 'square' ? 500 : Math.round(plotW * ySpan / xSpan);
+  const viewH = plotH + 100;
+  svg.attr('viewBox', `0 0 ${width} ${viewH}`);
   const xScale = d3.scaleLinear().domain(xDom).range([100, width - 100]);
-  const yScale = d3.scaleLinear().domain(yDom).range([height - 50, 50]);
+  const yScale = d3.scaleLinear().domain(yDom).range([viewH - 50, 50]);
   // on a phone the 700-wide chart is drawn at ~350px, so enlarge labels and the smallest bubbles to stay readable/tappable
   const shrink = Math.min(1.9, Math.max(1, width / ($('chart').clientWidth || width)));
   const radiusScale = d3.scaleSqrt().domain([0, d3.max(foods, sizeOf) || 1]).range([2 * Math.min(shrink, 1.6), 20]);
   const line = d3.line().x(d => xScale(d.x)).y(d => yScale(d.y));
   svg.selectAll('*').remove();
- 
+  addWheelPattern();
+
   let boundary;
   if (showShapeMap === 'triangle') boundary = [{ x: ax1, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: ax1, y: ay1 }];
   else if (showShapeMap === 'circle') boundary = d3.range(101).map(i => ({ x: R * Math.cos(i / 50 * Math.PI), y: R * Math.sin(i / 50 * Math.PI) }));
@@ -739,7 +822,7 @@ function updateBubbleChart() {
     });
   }
   svg.append('path').datum(boundary).attr('d', line).attr('stroke', '#d1d1d6').attr('stroke-width', 1.5).attr('fill', 'none');
- 
+
   // faint lines every 10% inside the zones (none on the zone edges: the shading shows those)
   for (let j = 1; j <= 9; j++) {
     const tc = j * 10;
@@ -750,7 +833,7 @@ function updateBubbleChart() {
   $('mapLegend').innerHTML = `<span><i style="background:${ZONE_FILL.good};box-shadow:inset 0 0 0 1px ${ZONE.good}"></i>≤${G}% carbs</span>`
     + `<span><i style="background:${ZONE_FILL.warn};box-shadow:inset 0 0 0 1px ${ZONE.warn}"></i>${G}–${G + 10}%</span>`
     + `<span><i style="background:${ZONE_FILL.bad};box-shadow:inset 0 0 0 1px ${ZONE.bad}"></i>&gt;${G + 10}%</span>`;
- 
+
   svg.selectAll('text.vertex').data([
     { x: ax1, y: ay1, t: showNetCarbs ? 'Net carbs' : 'Carbs', a: 'middle', dx: '0', dy: '-0.8em' },
     { x: ax2, y: ay2, t: 'Protein', a: shrink > 1.3 ? 'end' : 'start', dx: shrink > 1.3 ? '0' : '0.5em', dy: '1.5em' },
@@ -759,24 +842,24 @@ function updateBubbleChart() {
     .attr('x', d => xScale(d.x)).attr('y', d => yScale(d.y)).attr('dx', d => d.dx).attr('dy', d => d.dy)
     .attr('text-anchor', d => d.a).attr('fill', '#3a3a3c')
     .style('font', `600 ${Math.round(14 * shrink)}px Inter, sans-serif`).text(d => d.t);
- 
+
   // draw faded first so highlighted bubbles sit on top
   const ordered = [...foods].sort((a, b) => a.opacity - b.opacity || sizeOf(b) - sizeOf(a));
   svg.selectAll('circle.food').data(ordered).enter().append('circle').attr('class', 'food')
     .attr('cx', d => xScale(pos(d)[0])).attr('cy', d => yScale(pos(d)[1]))
     .attr('r', d => radiusScale(sizeOf(d)))
-    .attr('opacity', d => d.opacity).attr('fill', d => d.color)
+    .attr('opacity', d => d.opacity).attr('fill', fillOf)
     .attr('stroke', d => d.opacity === 1 ? 'rgba(0,0,0,0.35)' : 'none').attr('stroke-width', 0.8)
     .style('cursor', d => d.opacity >= mid_opacity ? 'pointer' : 'default')
     .on('mouseover mousemove', (e, d) => { if (d.opacity === 1) showTooltip(e, d); })
     .on('mouseout', hideTooltip)
     .on('click', (e, d) => { e.stopPropagation(); if (d.opacity >= mid_opacity) pickFood(e, d); });
- 
+
   svg.on('click', () => { highlightFood = null; hideTooltip(); updateOpacity(); updateGraphics(); });
   const visible = foods.filter(d => d.opacity !== lo_opacity).length;
   $('mapCount').textContent = `${visible} of ${foods.length} foods`;
 }
- 
+
 function cellVals(d) {
   return [
     d.name,
@@ -786,6 +869,58 @@ function cellVals(d) {
     showNetCarbs ? d.c_netpercent : d.c_percent,
   ];
 }
+// admin only: a small "Category" link on each row that has a stable key
+function recatBtn(okey, name, cat) {
+  if (!okey || !isAdmin(store.user)) return '';
+  const changed = catOverrides[okey] ? ' changed' : '';
+  return `<button class="recat${changed}" type="button" data-okey="${esc(okey)}" data-name="${esc(name)}" title="Change category (admin)">${esc(cat)} ▾</button>`;
+}
+// every loaded copy of a food (map, table, search results) gets the new category
+function applyCategory(okey, cat) {
+  const all = [...baseFoods, ...(usdaFoods || []), ...extraFoods];
+  for (const d of all) if (d.okey === okey) { d.category = cat || d.origCategory; d.color = (CATEGORY_COLORS[d.category] || ['#000'])[0]; }
+  for (const d of onlineFoodCache.values()) if (d.result.okey === okey) {
+    const x = d.result; x.category = cat || x.origCategory;
+    if (x.source === 'USDA FoodData Central' || x.source === 'Open Food Facts') x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : `Open Food Facts · ${x.category}`;
+  }
+}
+let recatKey = null;
+function openRecat(okey, name) {
+  recatKey = okey;
+  const cur = catOverrides[okey] && catOverrides[okey].k;
+  const any = [...baseFoods, ...(usdaFoods || []), ...extraFoods].find(d => d.okey === okey) || [...onlineFoodCache.values()].map(d => d.result).find(x => x.okey === okey);
+  const orig = any ? any.origCategory : '';
+  $('recatTitle').textContent = shownName(name, '') || name;
+  $('recatNote').textContent = cur ? `Changed by ${catOverrides[okey].by || 'an admin'} (original: ${orig || 'unknown'}).` : `Original category: ${orig || 'unknown'}.`;
+  $('recatOptions').innerHTML = CATEGORIES.map(c => `<label class="option"><input type="radio" name="recat" value="${esc(c)}"${(cur || orig) === c ? ' checked' : ''}>
+    <span class="check"></span><span class="option-text"><b>${esc(c)}</b>${c === orig ? ' <span class="recat-orig">original</span>' : ''}</span></label>`).join('');
+  $('recatReset').disabled = !cur;
+  hideTooltip();
+  $('recatSheet').classList.remove('hidden');
+}
+async function saveRecat(cat) {
+  const okey = recatKey, user = store.user;
+  if (!okey || !isAdmin(user)) return;
+  const any = [...baseFoods, ...(usdaFoods || []), ...extraFoods].find(d => d.okey === okey) || [...onlineFoodCache.values()].map(d => d.result).find(x => x.okey === okey);
+  const orig = any ? any.origCategory : null;
+  try {
+    if (!cat || cat === orig) {
+      await store.fs.updateDoc(overridesRef(), new store.fs.FieldPath('map', okey), store.fs.deleteField());
+      delete catOverrides[okey];
+    } else {
+      const entry = { k: cat, by: userName(user), uid: user.uid, at: store.fs.serverTimestamp() };
+      await store.fs.setDoc(overridesRef(), { map: { [okey]: entry } }, { merge: true });
+      catOverrides[okey] = { ...entry, at: new Date().toISOString() };
+    }
+    applyCategory(okey, catOverrides[okey] && catOverrides[okey].k);
+    $('recatSheet').classList.add('hidden');
+    if (mapReady) { renderCategoryButtons(); updateOpacity(); updateGraphics(); }
+  } catch (err) { console.error(err); alert('Could not change the category: ' + err.message); }
+}
+$('recatOptions').addEventListener('change', e => { if (e.target.name === 'recat') saveRecat(e.target.value); });
+$('recatReset').addEventListener('click', () => saveRecat(null));
+$('recatDone').addEventListener('click', () => $('recatSheet').classList.add('hidden'));
+$('recatSheet').addEventListener('click', e => { if (e.target === $('recatSheet')) $('recatSheet').classList.add('hidden'); });
 // Cloudflare search results for the table's search text (null while they load; the table redraws when they arrive)
 let apiSearch = { q: null, rows: null };
 function apiRowsFor(q) {
@@ -807,19 +942,20 @@ function updateTable() {
   const dp = narrow ? 1 : 2;
   const qRaw = $('filterName').value.trim();
   const filter = qRaw.toLowerCase();
-  let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter)));
+  // the food picked on the map always gets a row, even when the search text doesn't match it
+  let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter) || d.name === highlightFood));
   rows.sort((a, b) => {
     const va = cellVals(a)[sortState.col], vb = cellVals(b)[sortState.col];
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
     return sortState.asc ? cmp : -cmp;
   });
-  // "Common foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
+  // "Basic foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
   // with Cloudflare (FOOD_API_URL): one lookup finds USDA, Open Food Facts and restaurant foods
   const apiRows = foodApi.on && filter.length >= 3 ? apiRowsFor(filter) : null;
-  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, source: 'USDA FoodData Central', category: r.k,
+  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, okey: 'usda:' + r.id, origCategory: r.k, name: r.n, vendor: brandInName(r.n), source: 'USDA FoodData Central', category: catOf('usda:' + r.id, r.k),
     url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(r.n)}`, sq: r.w || null, portion: r.w ? r.s : '100 g',
     per100: { p: r.p, f: r.f, c: r.c, fbr: Math.min(r.fb || 0, r.c) } });
-  const offOf = r => onlineFood({ id: 'off:' + r.id, name: r.n + (r.b ? ` (${r.b})` : ''), source: 'Open Food Facts', category: r.k, code: r.id,
+  const offOf = r => onlineFood({ id: 'off:' + r.id, okey: 'off:' + r.id, origCategory: r.k, name: r.n, vendor: r.b || '', source: 'Open Food Facts', category: catOf('off:' + r.id, r.k), code: r.id,
     url: `https://world.openfoodfacts.org/product/${encodeURIComponent(r.id)}`, sq: r.w || null,
     per100: { p: r.p, f: r.f, c: r.c, fbr: r.fb || 0 } });
   let usdaRows = [];
@@ -832,7 +968,7 @@ function updateTable() {
     if (usdaFoods) {
       const words = filter.split(/\s+/).filter(Boolean), have = new Set(rows.map(d => d.name.toLowerCase()));
       usdaRows = usdaFoods.filter(d => words.every(w => d.name.toLowerCase().includes(w)) && !have.has(d.name.toLowerCase()))
-        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, name: d.name, source: 'USDA FoodData Central', category: d.category,
+        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, okey: d.okey, origCategory: d.origCategory, name: d.name, vendor: brandInName(d.name), source: 'USDA FoodData Central', category: d.category,
           url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(d.name)}`, sq: d.pwKnown ? d.pw : null, portion: d.portion,
           per100: { p: d.p, f: d.f, c: d.c, fbr: d.fbr } }));
     } else ensureUSDA().then(() => { if (mapReady) updateTable(); }, err => console.warn(err));
@@ -858,24 +994,29 @@ function updateTable() {
     ? sortRows(online.groups.flatMap(g => g.items || []).map(onlineFood)) : [];
   // a result already put on the map is listed once, as an online row
   if (onRows.length) { const ids = new Set(onRows.map(d => d.result.id)); rows = rows.filter(d => !d.resultId || !ids.has(d.resultId)); }
+  const selPicked = highlightFood != null && foods.find(d => d.name === highlightFood), selResult = selPicked && selPicked.resultId;
   const head = cols.map((c, i) => `<th data-col="${i}">${c}<span class="arrow">${sortState.col === i ? (sortState.asc ? '▲' : '▼') : ''}</span></th>`).join('');
   // long lists: draw the first rows only (drawing thousands of rows is slow on phones); searching narrows the list
   const ROW_CAP = 400, total = rows.length;
-  if (rows.length > ROW_CAP) rows = rows.slice(0, ROW_CAP);
+  if (rows.length > ROW_CAP) {
+    const selRow = rows.findIndex(d => d.name === highlightFood);
+    rows = selRow >= ROW_CAP ? [...rows.slice(0, ROW_CAP - 1), rows[selRow]] : rows.slice(0, ROW_CAP);
+  }
   const capRow = total > ROW_CAP ? `<tr class="online-sep"><td colspan="5">Showing ${ROW_CAP} of ${total.toLocaleString()} foods. Search or pick a category to see the rest.</td></tr>` : '';
   const body = rows.map(d => {
     const v = cellVals(d);
-    const tag = d.source && d.source !== 'USDA FoodData Central' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
+    const vendor = vendorOf(d);
+    const tag = d.source && d.source !== 'USDA FoodData Central' && d.source !== vendor && d.source !== 'manual' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}${recatBtn(d.okey, d.name, d.category)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const extraRow = d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
-    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
-      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>${recatBtn(x.okey, x.name, x.category)}
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   };
@@ -885,13 +1026,14 @@ function updateTable() {
   const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">From restaurant menus</td></tr>` + onRows.map(d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
-    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
-      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('') : '';
   container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}${capRow}${usdaBody}${offBody}${onBody}</tbody></table>` +
     (rows.length || onRows.length || usdaRows.length || offRows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
+  container.querySelectorAll('.recat').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openRecat(b.dataset.okey, b.dataset.name); }));
   container.querySelectorAll('.map-btn').forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
     const d = onlineFoodCache.get(b.dataset.oid); if (d) addResultToMap(d.result);
@@ -906,10 +1048,11 @@ function updateTable() {
     highlightFood = highlightFood === name ? null : name;
     updateOpacity(); updateGraphics();
   }));
+  showPickedRow();
 }
 $('filterName').addEventListener('input', () => mapReady && updateTable());
 $('filterNameCancel').addEventListener('click', () => { $('filterName').value = ''; mapReady && updateTable(); });
- 
+
 const tooltip = d3.select('#tooltip');
 function placeTooltip(event) {
   const tt = $('tooltip'), w = tt.offsetWidth, vw = document.documentElement.clientWidth;
@@ -921,8 +1064,8 @@ function showTooltip(event, d) {
   const servHdr = d.pwKnown ? `Per serving<br><span style="font-weight:400">(${esc(d.portion)}, ${d.pw.toFixed(1)}g)</span>` : 'Per serving<br><span style="font-weight:400">(weight unknown)</span>';
   const per100 = v => d.pwKnown || !d.servingOnly ? v.toFixed(2) + 'g' : '—';
   tooltip.html(`${TT_CLOSE}<table>
-<tr><td colspan=5><strong>${esc(d.name)}</strong></td></tr>
-<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' ? ' · ' + esc(d.source) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
+<tr><td colspan=5><strong>${esc(shownName(d.name, vendorOf(d)))}</strong>${vendorOf(d) ? `<br><span class="vendor">${esc(vendorOf(d))}</span>` : ''}</td></tr>
+<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' && d.source !== vendorOf(d) ? ' · ' + esc(d.source) : ''}${d.note ? ' · ' + esc(d.note) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
 <tr><th></th><th>Per 100g</th><th>${servHdr}</th><th>% kcal</th><th>% net kcal</th></tr>
 <tr><td><b>Protein</b></td><td>${per100(d.p)}</td><td>${d.p_serving.toFixed(2)}g</td><td>${d.p_percent.toFixed(1)}%</td><td>${d.p_netpercent.toFixed(1)}%</td></tr>
 <tr><td><b>Fat</b></td><td>${per100(d.f)}</td><td>${d.f_serving.toFixed(2)}g</td><td>${d.f_percent.toFixed(1)}%</td><td>${d.f_netpercent.toFixed(1)}%</td></tr>
@@ -950,8 +1093,19 @@ window.addEventListener('resize', () => {
 function pickFood(event, d) {
   showTooltip(event, d);
   if (highlightFood === d.name) highlightFood = null;
-  else if (highlightFood == null || d.category === showCategory || showCategory === 'Show all') highlightFood = d.name;
+  else if (highlightFood == null || d.category === showCategory || showCategory === 'Show all') { highlightFood = d.name; scrollToPicked = true; }
   updateOpacity(); updateGraphics();
+}
+// after a circle is clicked: scroll the table (inside its own box, so the page and the map stay put) to the food's row and flash it
+function showPickedRow() {
+  if (!scrollToPicked) return;
+  scrollToPicked = false;
+  const box = $('table-container'), tr = box.querySelector('tbody tr.sel');
+  if (!tr) return;
+  const head = box.querySelector('thead'), headH = head ? head.offsetHeight : 0;
+  const top = tr.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  box.scrollTo({ top: Math.max(0, top - headH - 8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  tr.classList.add('flash');
 }
 function showHelpInfo(event) {
   tooltip.html(TT_CLOSE + '<ul><li>PFC is an abbreviation for the key macronutrients: <b><u>P</u></b>rotein, <b><u>F</u></b>at, and <b><u>C</u></b>arbohydrates</li>'
@@ -969,14 +1123,14 @@ $('mapInfo').addEventListener('mouseenter', showHelpInfo);
 $('mapInfo').addEventListener('click', showHelpInfo);
 document.querySelector('.map-hint').addEventListener('click', showHelpInfo);
 $('mapInfo').addEventListener('mouseleave', hideTooltip);
- 
+
 // =====================================================================
 // Scan  (camera barcode → Open Food Facts)
 // =====================================================================
 const video = $('video');
 let camStream = null, scanLoop = null, zxingControls = null, lastProduct = null, lookingUp = false;
 const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
- 
+
 async function getDetector() {
   if ('BarcodeDetector' in window) {
     try {
@@ -1049,7 +1203,7 @@ async function tuneCamera(track) {
   if (caps.zoom && caps.zoom.max >= 1.5) adv.zoom = Math.min(2, caps.zoom.max);
   if (Object.keys(adv).length) { try { await track.applyConstraints({ advanced: [adv] }); } catch (_) {} }
 }
- 
+
 // The part of the video frame that is inside the on-screen box (accounts for the preview being cropped to fit).
 function reticleRegion() {
   const vw = video.videoWidth, vh = video.videoHeight, box = $('viewfinder').getBoundingClientRect();
@@ -1063,7 +1217,7 @@ function reticleRegion() {
   x = Math.max(0, x); y = Math.max(0, y); w = Math.min(vw - x, w); h = Math.min(vh - y, h);
   return { x, y, w, h };
 }
- 
+
 // Live scanning loop: grab a frame ~8 times a second, crop to the box, and decode it.
 // Every third try uses the whole frame in case the barcode isn't in the box.
 // A code is accepted once it has been read twice in a row, which filters out misreads from blurry frames.
@@ -1105,7 +1259,7 @@ function scanLive(reader) {
   };
   tick();
 }
- 
+
 function stopCamera() {
   clearTimeout(scanLoop); scanLoop = null;
   if (zxingControls) { try { zxingControls.reset(); } catch (_) {} zxingControls = null; }
@@ -1144,7 +1298,7 @@ $('photoInput').addEventListener('change', async e => {
 });
 $('lookupBtn').addEventListener('click', () => lookup($('manualCode').value));
 $('manualCode').addEventListener('keydown', e => { if (e.key === 'Enter') lookup($('manualCode').value); });
- 
+
 function guessCategory(tags = []) {
   const t = tags.join(' ');
   const rules = [
@@ -1162,7 +1316,7 @@ function guessCategory(tags = []) {
   for (const [re, cat] of rules) if (re.test(t)) return cat;
   return 'Carbs and flours';
 }
- 
+
 async function lookup(raw) {
   const code = String(raw || '').replace(/\D/g, '');
   const t = $('scanToast');
@@ -1185,7 +1339,7 @@ async function lookup(raw) {
     $('resultBody').innerHTML = `<div class="empty">Lookup failed: ${esc(err.message)}</div>`;
   } finally { lookingUp = false; }
 }
- 
+
 function renderProduct(code, pr) {
   const n = pr.nutriments || {};
   const g = k => (n[k] === undefined || n[k] === '' ? null : num(n[k]));
@@ -1194,7 +1348,7 @@ function renderProduct(code, pr) {
   const serv = sq ? Object.fromEntries(Object.entries(per100).map(([k, v]) => [k, v == null ? null : v * sq / 100])) : null;
   const name = [pr.brands?.split(',')[0]?.trim(), pr.product_name || pr.generic_name].filter(Boolean).join(' – ') || `Product ${code}`;
   const category = guessCategory(pr.categories_tags);
-  lastProduct = { code, name, per100, sq, category };
+  lastProduct = { code, name, per100, sq, category, vendor: String(pr.brands || '').split(',')[0].trim() };
   const missing = per100.p == null || per100.f == null || per100.c == null;
   const fmt = v => v == null ? '—' : v.toFixed(1) + ' g';
   const row = (cls, sw, label, k) => `<tr class="${cls}"><td><span class="swatch ${sw}"></span>${label}</td><td>${fmt(per100[k])}</td>${serv ? `<td>${fmt(serv[k])}</td>` : ''}</tr>`;
@@ -1248,7 +1402,7 @@ function renderProduct(code, pr) {
     const food = {
       name: P.name, category: P.category, portion: P.sq ? '1 serving' : '100 g', pw: P.sq,
       p: P.per100.p, f: P.per100.f, c: P.per100.c, fbr: Math.min(P.per100.fbr, P.per100.c), g: 0,
-      servingOnly: false, source: 'Open Food Facts', barcode: P.code, createdAt: new Date().toISOString(),
+      servingOnly: false, source: 'Open Food Facts', barcode: P.code, ...(P.vendor ? { vendor: P.vendor } : {}), createdAt: new Date().toISOString(),
     };
     try {
       await ensureFoodsLoaded();
@@ -1266,6 +1420,7 @@ function renderScanStatus() {
 }
 function sendToCalculator(P) {
   calc.name.value = P.name;
+  calc.vendor.value = P.vendor || '';
   if (P.category) calc.category.value = P.category;
   calc.basis.value = P.perServing ? 'serving' : '100g';
   calc.serving.value = P.perServing ? '' : (P.sq || '');
@@ -1275,13 +1430,13 @@ function sendToCalculator(P) {
   updateCalc(); updateSaveState();
   showTab('calc', true);
 }
- 
+
 // =====================================================================
 // Online search (food map table): Open Food Facts and every downloaded restaurant menu
 // (USDA isn't searched online: its foods are already in the built-in list)
 // =====================================================================
 const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0, cancelCtl: null, cancel: null };
- 
+
 // Every online request is written to a debug log that the page shows under the results (tap "Debug info"),
 // so problems can be seen on an iPhone without developer tools.
 const debugLog = [];
@@ -1338,7 +1493,7 @@ async function fetchJsonRetry(source, url) {
     return fetchJson(source, url, { attempt: 2 });
   }
 }
- 
+
 // Open Food Facts has two search services: the newer search.openfoodfacts.org and the older cgi/search.pl,
 // which often answers 503 when busy. Try the newer one first, then the older one.
 async function searchOFF(q) {
@@ -1383,7 +1538,7 @@ async function searchFastFood(q) {
   if (foodApi.on) {
     return (await foodApi.search(q)).filter(it => it.t === 'f').slice(0, 80).map(it => {
       const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
-      return { id: `ff:${it.r}:${it.u || it.n}`, name: it.n, source: it.rn, tag: it.rn, url: `https://fastfoodnutrition.org${it.u || ''}`,
+      return { id: `ff:${it.r}:${it.n}:${it.s || ''}`, name: it.n, source: it.rn, vendor: it.rn, tag: it.rn, url: itemUrl(it.u),
         sq: w, servingOnly: !w, portion: it.s,
         per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } };
     });
@@ -1395,7 +1550,7 @@ async function searchFastFood(q) {
       const hay = (r.name + ' ' + it.n).toLowerCase();
       if (!words.every(w => hay.includes(w))) continue;
       const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
-      out.push({ id: `ff:${r.id}:${it.u || it.n}`, name: it.n, source: r.name, tag: r.name, url: `https://fastfoodnutrition.org${it.u || ''}`,
+      out.push({ id: `ff:${r.id}:${it.n}:${it.s || ''}`, name: it.n, source: r.name, vendor: r.name, tag: r.name, url: itemUrl(it.u),
         sq: w, servingOnly: !w, portion: it.s,
         per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } });
       if (out.length >= 40) return out;
@@ -1403,7 +1558,7 @@ async function searchFastFood(q) {
   }
   return out;
 }
- 
+
 function carbPct(x) {
   const { p, f, c, fbr } = x.per100;
   const cc = showNetCarbs ? Math.max(c - (fbr || 0), 0) : c;
@@ -1499,7 +1654,7 @@ function drawOnline() {
 const onlineFoodCache = new Map();
 function onlineFood(x) {
   if (!onlineFoodCache.has(x.id)) {
-    x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : x.source === 'Open Food Facts' && x.category ? `Open Food Facts · ${x.category}` : x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
+    x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : x.source === 'Open Food Facts' && x.category ? `Open Food Facts · ${x.category}` : x.source === 'Open Food Facts' ? 'Open Food Facts' : 'Restaurant menu';
     onlineFoodCache.set(x.id, enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0, servingOnly: !!x.servingOnly, result: x }));
   }
@@ -1510,14 +1665,14 @@ function addResultToMap(x) {
   if (!d) {
     d = enrich({ name: x.name, category: x.category || 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0,
-      servingOnly: !!x.servingOnly, source: x.source, resultId: x.id });
+      servingOnly: !!x.servingOnly, source: x.source, vendor: x.vendor || '', resultId: x.id, okey: x.okey, origCategory: x.origCategory });
     extraFoods.push(d);
   }
   highlightFood = d.name;                      // keep the chosen category; the highlighted food always shows
   setFoods(); renderCategoryButtons(); updateOpacity(); updateBubbleChart(); updateTable();
   $('chart').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
- 
+
 // =====================================================================
 // Settings (gear button)
 // =====================================================================
@@ -1539,7 +1694,7 @@ $('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
       ${G.note ? `<span class="opt-note">${G.note}</span>` : ''}</span>
   </label>`).join('');
 const FOOD_LISTS = {
-  common: { title: 'Common foods', sub: () => `${(window.FOOD_DATA || []).length || baseFoods.length || 283} everyday foods. The table’s search still finds the full USDA list.` },
+  common: { title: 'Basic foods', sub: () => `${(window.FOOD_DATA || []).length || baseFoods.length || 283} everyday foods. The table’s search still finds the full USDA list.` },
   all: { title: 'All USDA foods', sub: () => `About ${((window.USDA_FOODS || []).length || 8300).toLocaleString()} more foods from the USDA database, sorted into the same categories. The map gets busier and a bit slower on phones.` },
 };
 $('foodListOptions').innerHTML = Object.entries(FOOD_LISTS).map(([k, L]) => `
@@ -1565,13 +1720,13 @@ const sheet = $('settingsSheet');
 const openSettings = () => { hideTooltip(); sheet.classList.remove('hidden'); $('settingsDone').focus(); };
 const closeSettings = () => { sheet.classList.add('hidden'); $('settingsBtn').focus(); };
 $('settingsBtn').addEventListener('click', openSettings);
+$('guidelineSettings').addEventListener('click', openSettings);   // small gear beside the guideline line (Calculator)
 $('settingsDone').addEventListener('click', closeSettings);
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSettings(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.classList.contains('hidden')) closeSettings(); });
 applyGuideline();
- 
+
 // ---------- start ----------
 showTab(tabFromUrl());
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 })();
- 
