@@ -184,6 +184,7 @@ function renderAccount() {
   if (id) id.innerHTML = u ? `Your account id: <code>${esc(u.uid)}</code>${isAdmin(u) ? ' (admin)' : ''}. Paste it into ADMIN_UIDS (foods_config.js) and firestore.rules to manage every food.` : '';
   if (typeof updateSaveState === 'function') updateSaveState();
   if (typeof mapReady !== 'undefined' && mapReady) updateTable();
+  if (window.PFC_RECIPES) window.PFC_RECIPES.onAccount();
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('.account [data-act]');
@@ -424,23 +425,25 @@ function macroSplit(p, f, c, fbr, net) {
 // =====================================================================
 // Tabs
 // =====================================================================
-const TABS = ['calc', 'map', 'scan'];
-// The open tab is part of the URL: page.html#calc, #map or #scan (also #calculator, #food-map, #scanner, or ?tab=map).
-const TAB_ALIASES = { calc: 'calc', calculator: 'calc', map: 'map', 'food-map': 'map', foodmap: 'map', scan: 'scan', scanner: 'scan' };
+const TABS = ['calc', 'map', 'scan', 'recipes'];
+// The open tab is part of the URL: page.html#calc, #map, #scan or #recipes (also #calculator, #food-map, #scanner, or ?tab=map).
+const TAB_ALIASES = { calc: 'calc', calculator: 'calc', map: 'map', 'food-map': 'map', foodmap: 'map', scan: 'scan', scanner: 'scan', recipes: 'recipes', recipe: 'recipes' };
 function tabFromUrl() {
-  const fromHash = TAB_ALIASES[decodeURIComponent(location.hash.slice(1)).toLowerCase()];
+  // #recipes/123 or #recipes/c-<id> opens one recipe (see recipes.js)
+  const fromHash = TAB_ALIASES[decodeURIComponent(location.hash.slice(1)).toLowerCase().split('/')[0]];
   const fromQuery = TAB_ALIASES[(new URLSearchParams(location.search).get('tab') || '').toLowerCase()];
   return fromHash || fromQuery || 'calc';
 }
-const TAB_TITLES = { calc: 'PFC calculator', map: 'Food map', scan: 'Food barcode scanner' };
+const TAB_TITLES = { calc: 'PFC calculator', map: 'Food map', scan: 'Food barcode scanner', recipes: 'Recipes' };
 const TAB_SUBTITLES = {
   calc: 'Determines protein, fat, and carb percentages',
   map: 'See protein, fat, and carbs of food items',
   scan: 'Scan a food barcode to get protein, fat, and carb',
+  recipes: 'Protein, fat, and carbs of recipes, checked against their ingredients',
 };
 // some file viewers (e.g. previews inside other apps) block changing the URL; never let that stop the page
 function setUrlTab(name, push) {
-  try { if (location.hash !== '#' + name) history[push ? 'pushState' : 'replaceState'](null, '', '#' + name); } catch (_) {}
+  try { if (location.hash.split('/')[0] !== '#' + name) history[push ? 'pushState' : 'replaceState'](null, '', '#' + name); } catch (_) {}
 }
 function showTab(name, addToHistory = false) {
   $('pageTitle').textContent = TAB_TITLES[name];
@@ -454,6 +457,7 @@ function showTab(name, addToHistory = false) {
   if (name !== 'scan') stopCamera();
   hideTooltip();
   setUrlTab(name, addToHistory);
+  if (window.PFC_RECIPES) window.PFC_RECIPES.onTab(name);
 }
 // clicking a tab adds a history entry, so the Back button returns to the previous tab
 TABS.forEach(t => $('tabbtn-' + t).addEventListener('click', () => {
@@ -771,10 +775,16 @@ function sizeOf(d) { return showNetCarbs ? (showPerServing ? d.size_serving_net 
 function updateGraphics() { updateBubbleChart(); updateTable(); }
 
 function updateBubbleChart() {
-  const xDom = showShapeMap === 'circle' ? [-R * Math.sin(Math.PI / 3), R * Math.sin(Math.PI / 3)] : [-ax2, ax2];
+  const xDom = showShapeMap === 'circle' ? [-R, R] : [-ax2, ax2];
   const yDom = showShapeMap === 'circle' ? [-R, R] : [ay2, ay1];
+  // circle and triangle use the same scale across and up, so the circle is round and the triangle equilateral;
+  // the drawing is 500 wide and the picture's height follows the shape (the square map fills a 500 x 500 box)
+  const plotW = width - 200, xSpan = xDom[1] - xDom[0], ySpan = yDom[1] - yDom[0];
+  const plotH = showShapeMap === 'square' ? 500 : Math.round(plotW * ySpan / xSpan);
+  const viewH = plotH + 100;
+  svg.attr('viewBox', `0 0 ${width} ${viewH}`);
   const xScale = d3.scaleLinear().domain(xDom).range([100, width - 100]);
-  const yScale = d3.scaleLinear().domain(yDom).range([height - 50, 50]);
+  const yScale = d3.scaleLinear().domain(yDom).range([viewH - 50, 50]);
   // on a phone the 700-wide chart is drawn at ~350px, so enlarge labels and the smallest bubbles to stay readable/tappable
   const shrink = Math.min(1.9, Math.max(1, width / ($('chart').clientWidth || width)));
   const radiusScale = d3.scaleSqrt().domain([0, d3.max(foods, sizeOf) || 1]).range([2 * Math.min(shrink, 1.6), 20]);
@@ -1678,6 +1688,7 @@ function applyGuideline() {
   updateCalc();
   if (mapReady) updateGraphics();
   renderScanStatus();
+  if (window.PFC_RECIPES) window.PFC_RECIPES.onGuideline();
 }
 $('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
   <label class="option">
@@ -1720,7 +1731,18 @@ sheet.addEventListener('click', e => { if (e.target === sheet) closeSettings(); 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.classList.contains('hidden')) closeSettings(); });
 applyGuideline();
 
+// ---------- shared with recipes.js (the Recipes tab, loaded after this file) ----------
+window.PFC = {
+  FIREBASE_CONFIG, store, foodApi, MACRO, CATEGORY_COLORS,
+  esc, num, toast, statusHtml, carbZone, macroSplit, drawDonut, guideline, brandInName, shownName, vendorOf, itemUrl,
+  isAdmin, userName, requireUser, signIn, showTab,
+  ensureFoodsLoaded, ensureUSDA, baseFoods: () => baseFoods, restaurants: () => fastFoodSource.list(),
+  sendToCalculator, dbg,
+};
+
 // ---------- start ----------
+// recipes.js runs right after this file; it opens the first tab itself if it isn't there (e.g. an old cached page)
+if (!document.getElementById('tab-recipes')) TABS.pop();
 showTab(tabFromUrl());
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 })();

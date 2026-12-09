@@ -8,7 +8,7 @@
 //   * Downloads the repository as a zip from GitHub (public repository, so no sign-in) and takes the files of one folder.
 //   * Copies a file only when it is new or different; prints each one.
 //   * Before replacing a file, it saves your old copy in .backup/<date-time>/ (delete those folders whenever you like).
-//   * Never touches your own data: foods.js, fastfood-state.json, off-pool.json, usda-cache/, node_modules/,
+//   * Never touches your own data: foods.js, fastfood-state.json, off-pool.json, usda-cache/, recipes-cache/, recipes.json.gz, node_modules/,
 //     cloudflare/public/, cloudflare/.wrangler/, .backup/. Files you added yourself (e.g. a new CSV in local-foods/)
 //     are never deleted.
 //   * If package.json changed, it reminds you to run "npm install".
@@ -20,12 +20,13 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-const REPO = 'jeffreytsao';   // owner/name on GitHub
+const REPO = 'jeffreytsao/food';          // owner/name on GitHub (moved from jeffreytsaoprivate/kids, folder food, Dec 2026)
 const BRANCH = 'main';
-const FOLDER = 'food';                    // the folder inside the repository that holds the app ('' = the whole repository)
+const FOLDER = '';                        // the folder inside the repository that holds the app ('' = the whole repository)
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KEEP = [/^foods\.js$/, /^fastfood-state\.json$/, /^off-pool\.json$/, /^usda-cache\//, /^node_modules\//,
+  /^recipes-cache\//, /^recipes\.json\.gz$/, /^recipes-report\.txt$/,
   /^cloudflare\/public\//, /^cloudflare\/\.wrangler\//, /^\.backup\//, /\.tmp$/];
 const dryRun = process.argv.includes('--dry-run');
 
@@ -48,6 +49,7 @@ function unzip(buf) {
 }
 
 async function main() {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(REPO)) throw new Error(`REPO near the top of update-from-github.mjs must be "owner/name" (e.g. "jeffreytsao/food"), not "${REPO}".`);
   const url = process.env.GH_ZIP_URL || `https://codeload.github.com/${REPO}/zip/refs/heads/${BRANCH}`;   // env: only for testing
   console.log(`Downloading ${REPO} (${BRANCH}) from GitHub…`);
   const res = await fetch(url, { signal: AbortSignal.timeout(120000) });
@@ -68,6 +70,8 @@ async function main() {
     let old = null;
     try { old = await fs.readFile(dest); } catch { /* new file */ }
     if (old && old.equals(f.data)) { same++; continue; }
+    // never replace the app with a page that only forwards to another address (the old kids/food/index.html is one)
+    if (/\.html?$/i.test(f.rel) && /http-equiv=["']?refresh/i.test(f.data.toString('utf8', 0, 2000))) { console.log(`skipped  ${f.rel} (only a redirect page)`); continue; }
     console.log(`${old ? 'updated' : 'new    '}  ${f.rel}`);
     if (f.rel === 'package.json') pkgChanged = true;
     if (dryRun) { old ? updated++ : added++; continue; }
