@@ -1043,7 +1043,8 @@ const RX_AVOID = ['canned', 'frozen', 'dehydrated', 'babyfood', 'fast', 'restaur
   'powder', 'juice', 'cereal', 'soup', 'sauce', 'spread', 'dip', 'salad', 'sandwich', 'pie', 'cake', 'bread', 'flour', 'oil', 'butter', 'seed'];
 const RX_COOK = new Set(['cooked', 'boiled', 'roasted', 'baked', 'fried', 'grilled', 'steamed', 'braised', 'toasted', 'canned', 'frozen', 'dried', 'dry']);
 
-// common recipe words -> the app food to use (exact names; checked when the list is built, a missing name is reported)
+// common recipe words -> the app food to use. A value can be one name or a list (the first one in foods.js wins); names are compared
+// without punctuation, and a missing name falls back to a food that has all its words. Names that still find nothing are reported.
 const RX_ALIASES = {
   'salt': 'Salt, table', 'sea salt': 'Salt, table', 'kosher salt': 'Salt, table', 'table salt': 'Salt, table', 'salt and pepper': 'Salt, table', 'coarse salt': 'Salt, table',
   'water': 'Beverages, water, tap, drinking', 'ice': 'Beverages, water, tap, drinking', 'ice water': 'Beverages, water, tap, drinking', 'boiling water': 'Beverages, water, tap, drinking',
@@ -1117,6 +1118,90 @@ const RX_ALIASES = {
   'cucumber': 'Cucumber, with peel, raw', 'broccoli': 'Broccoli, raw', 'cauliflower': 'Cauliflower, raw', 'kale': 'Kale, raw', 'corn': 'Corn, sweet, yellow, raw', 'peas': 'Peas, green, raw', 'green beans': 'Beans, snap, green, raw',
 };
 
+// more names, from the unmatched list of the first full run (Dec 2026). A value can be a list: the first name found in foods.js is used.
+const BREADCRUMBS = ['Bread crumbs, dry, grated, plain', 'Bread, crumbs, dry, grated, plain'];
+const SPIRIT = 'Alcoholic beverage, distilled, all (gin, rum, vodka, whiskey) 80 proof';
+const LIQUEUR = 'Alcoholic beverage, liqueur, coffee, 53 proof';
+const FORTIFIED = 'Alcoholic beverage, wine, dessert, dry';
+const WHITE_WINE = 'Alcoholic beverage, wine, table, white';
+const PASTA = 'Pasta, dry, enriched';
+const CHILI_FLAKES = 'Spices, pepper, red or cayenne';
+const GREEN_CHILI = 'Peppers, hot chili, green, raw';
+const RED_CHILI = 'Peppers, hot chili, red, raw';
+const STOCK = 'Soup, chicken broth, ready-to-serve';
+const LOW_STOCK = ['Soup, chicken broth, less/reduced sodium, ready to serve', 'Soup, chicken broth, low sodium, canned', 'Soup, chicken broth, ready-to-serve'];
+const SWEETENER = ['Sweetener, herbal extract powder from Stevia leaf', 'Sweeteners, tabletop, sucralose, SPLENDA packets'];
+Object.assign(RX_ALIASES, {
+  'breadcrumbs': BREADCRUMBS, 'bread crumbs': BREADCRUMBS, 'panko': BREADCRUMBS, 'panko breadcrumbs': BREADCRUMBS, 'panko bread crumbs': BREADCRUMBS,
+  'fresh breadcrumbs': ['Bread, white, commercially prepared (includes soft bread crumbs)', 'Bread, white, commercially prepared'], 'dry breadcrumbs': BREADCRUMBS, 'dried breadcrumbs': BREADCRUMBS,
+  'seasoned breadcrumbs': ['Bread crumbs, dry, grated, seasoned', 'Bread, crumbs, dry, grated, seasoned', ...BREADCRUMBS], 'italian breadcrumbs': ['Bread crumbs, dry, grated, seasoned', 'Bread, crumbs, dry, grated, seasoned', ...BREADCRUMBS],
+  'cracker crumbs': 'Crackers, standard snack-type, regular', 'crackers': 'Crackers, standard snack-type, regular',
+  'corn tortillas': ['Tortillas, ready-to-bake or -fry, corn', 'Tortillas, ready-to-bake or -fry, corn, without added salt'], 'corn tortilla': ['Tortillas, ready-to-bake or -fry, corn', 'Tortillas, ready-to-bake or -fry, corn, without added salt'],
+  'orange juice': ['Orange juice, raw', 'Orange juice, chilled, includes from concentrate', 'Orange juice, canned, unsweetened'], 'fresh orange juice': ['Orange juice, raw', 'Orange juice, chilled, includes from concentrate'],
+  'masala': 'Spices, curry powder', 'garam masala': 'Spices, curry powder', 'red curry paste': 'Spices, curry powder', 'green curry paste': 'Spices, curry powder', 'curry paste': 'Spices, curry powder',
+  'black peppercorns': 'Spices, pepper, black', 'black peppercorn': 'Spices, pepper, black', 'peppercorns': 'Spices, pepper, black', 'whole black peppercorns': 'Spices, pepper, black',
+  'prosciutto': ['Ham, sliced, regular (approximately 11% fat)', 'Ham, sliced, restaurant'], 'pancetta': ['Pork, cured, bacon, unprepared', 'Pork, cured, bacon, cooked, restaurant'],
+  'bourbon': SPIRIT, 'brandy': SPIRIT, 'cognac': SPIRIT, 'whisky': SPIRIT, 'whiskey': SPIRIT, 'scotch': SPIRIT, 'rum': SPIRIT, 'dark rum': SPIRIT, 'vodka': SPIRIT, 'gin': SPIRIT, 'tequila': SPIRIT,
+  'triple sec': LIQUEUR, 'cointreau': LIQUEUR, 'grand marnier': LIQUEUR, 'kahlua': LIQUEUR, 'amaretto': LIQUEUR, 'liqueur': LIQUEUR,
+  'sherry': FORTIFIED, 'dry sherry': FORTIFIED, 'marsala': FORTIFIED, 'marsala wine': FORTIFIED, 'madeira': FORTIFIED, 'port': FORTIFIED, 'mirin': ['Alcoholic beverage, rice (sake)', FORTIFIED], 'sake': 'Alcoholic beverage, rice (sake)', 'shaoxing wine': 'Alcoholic beverage, rice (sake)',
+  'champagne': WHITE_WINE, 'prosecco': WHITE_WINE, 'sparkling wine': WHITE_WINE, 'beer': 'Alcoholic beverage, beer, regular, all',
+  'agave nectar': 'Sweetener, syrup, agave', 'agave syrup': 'Sweetener, syrup, agave', 'agave': 'Sweetener, syrup, agave',
+  'stevia': SWEETENER, 'splenda': SWEETENER, 'truvia': SWEETENER, 'erythritol': SWEETENER, 'sweetener': SWEETENER,
+  'green chilies': GREEN_CHILI, 'green chiles': GREEN_CHILI, 'green chili': GREEN_CHILI, 'green chillies': GREEN_CHILI, 'chilli': RED_CHILI, 'chili': RED_CHILI, 'chillies': RED_CHILI, 'chilies': RED_CHILI, 'chiles': RED_CHILI, 'red chilli': RED_CHILI, 'red chili': RED_CHILI, 'red chillies': RED_CHILI,
+  'chilli flakes': CHILI_FLAKES, 'chile flakes': CHILI_FLAKES, 'chili flakes': CHILI_FLAKES, 'red chili flakes': CHILI_FLAKES, 'red chilli flakes': CHILI_FLAKES, 'red pepper flake': CHILI_FLAKES, 'crushed red pepper flakes': CHILI_FLAKES, 'chilli powder': 'Spices, chili powder',
+  'star anise': 'Spices, anise seed', 'anise': 'Spices, anise seed',
+  'coconut flakes': 'Nuts, coconut meat, dried (desiccated), sweetened, flaked, packaged', 'shredded coconut': 'Nuts, coconut meat, dried (desiccated), sweetened, flaked, packaged',
+  'unsweetened coconut flakes': 'Nuts, coconut meat, dried (desiccated), not sweetened', 'desiccated coconut': 'Nuts, coconut meat, dried (desiccated), not sweetened', 'unsweetened shredded coconut': 'Nuts, coconut meat, dried (desiccated), not sweetened',
+  'espresso': 'Beverages, coffee, brewed, espresso, restaurant-prepared', 'coffee': 'Beverages, coffee, brewed, prepared with tap water', 'brewed coffee': 'Beverages, coffee, brewed, prepared with tap water',
+  'capsicum': 'Peppers, sweet, red, raw', 'red capsicum': 'Peppers, sweet, red, raw', 'green capsicum': 'Peppers, sweet, green, raw',
+  'ghee': 'Butter oil, anhydrous', 'clarified butter': 'Butter oil, anhydrous', 'lemongrass': 'Lemon grass (citronella), raw', 'lemon grass': 'Lemon grass (citronella), raw',
+  'crabmeat': ['Crustaceans, crab, blue, canned', 'Crustaceans, crab, blue, raw'], 'crab meat': ['Crustaceans, crab, blue, canned', 'Crustaceans, crab, blue, raw'], 'lump crabmeat': ['Crustaceans, crab, blue, canned', 'Crustaceans, crab, blue, raw'],
+  'prawns': ['Crustaceans, shrimp, farm raised, raw', 'Crustaceans, shrimp, mixed species, raw (may have been previously frozen)'], 'prawn': ['Crustaceans, shrimp, farm raised, raw', 'Crustaceans, shrimp, mixed species, raw (may have been previously frozen)'],
+  'linguine': PASTA, 'fettuccine': PASTA, 'fettucine': PASTA, 'orzo': PASTA, 'rigatoni': PASTA, 'fusilli': PASTA, 'farfalle': PASTA, 'tagliatelle': PASTA, 'pappardelle': PASTA, 'rotini': PASTA, 'angel hair pasta': PASTA, 'lasagna noodles': PASTA, 'lasagne sheets': PASTA, 'bucatini': PASTA, 'orecchiette': PASTA, 'ziti': PASTA, 'spaghettini': PASTA,
+  'stock': STOCK, 'low-sodium chicken stock': LOW_STOCK, 'low-sodium chicken broth': LOW_STOCK, 'low sodium chicken broth': LOW_STOCK, 'reduced-sodium chicken broth': LOW_STOCK,
+  'yoghurt': 'Yogurt, plain, whole milk', 'natural yoghurt': 'Yogurt, plain, whole milk', 'greek yoghurt': 'Yogurt, Greek, plain, whole milk',
+  'rocket': 'Arugula, raw', 'arugula': 'Arugula, raw', 'courgette': 'Squash, summer, zucchini, includes skin, raw', 'courgettes': 'Squash, summer, zucchini, includes skin, raw',
+  'aubergine': 'Eggplant, raw', 'eggplant': 'Eggplant, raw', 'beetroot': 'Beets, raw', 'beets': 'Beets, raw', 'cantaloupe': 'Melons, cantaloupe, raw', 'daikon': 'Radishes, oriental, raw', 'daikon radish': 'Radishes, oriental, raw',
+  'parmigiano-reggiano cheese': 'Cheese, parmesan, grated', 'parmigiano reggiano cheese': 'Cheese, parmesan, grated', 'pecorino': 'Cheese, romano', 'pecorino romano': 'Cheese, romano', 'pecorino cheese': 'Cheese, romano', 'romano cheese': 'Cheese, romano',
+  'gorgonzola': 'Cheese, blue', 'blue cheese': 'Cheese, blue', 'mascarpone': 'Cream cheese, full fat, block', 'mascarpone cheese': 'Cream cheese, full fat, block',
+  'cornflour': 'Cornstarch', 'polenta': ['Cornmeal, degermed, enriched, yellow', 'Cornmeal, degermed, enriched, white'], 'cornmeal': ['Cornmeal, degermed, enriched, yellow', 'Cornmeal, degermed, enriched, white'],
+  'gingerroot': 'Ginger root, raw', 'ginger root': 'Ginger root, raw', 'tumeric': 'Spices, turmeric, ground', 'turmeric': 'Spices, turmeric, ground', 'cardamon': 'Spices, cardamom', 'cardamom': 'Spices, cardamom', 'cardamom pods': 'Spices, cardamom',
+  'parsely': 'Parsley, fresh', 'corriander': 'Coriander (cilantro) leaves, raw', 'coriander': 'Coriander (cilantro) leaves, raw', 'fresh coriander': 'Coriander (cilantro) leaves, raw', 'coriander seeds': 'Spices, coriander seed', 'ground coriander': 'Spices, coriander seed',
+  'herbes de provence': 'Spices, thyme, dried', 'italian seasoning': 'Spices, oregano, dried', 'saffron': 'Spices, saffron',
+  'sultanas': ['Raisins, golden seedless', 'Raisins, seedless'], 'raisins': 'Raisins, seedless', 'golden raisins': ['Raisins, golden seedless', 'Raisins, seedless'], 'pinenuts': 'Nuts, pine nuts, dried', 'pine nuts': 'Nuts, pine nuts, dried',
+  "confectioner's sugar": 'Sugars, powdered', 'mayonaise': 'Mayonnaise, regular', 'dijon': 'Mustard, prepared, yellow', 'whole grain mustard': 'Mustard, prepared, yellow', 'wholegrain mustard': 'Mustard, prepared, yellow',
+  'pork mince': 'Pork, ground, raw', 'beef mince': 'Beef, ground, 80% lean meat / 20% fat, raw', 'minced beef': 'Beef, ground, 80% lean meat / 20% fat, raw', 'minced pork': 'Pork, ground, raw', 'lean ground beef': 'Beef, ground, 85% lean meat / 15% fat, raw',
+  'evoo': 'Oil, olive, extra virgin', 'fleur de sel': 'Salt, table', 'flaky sea salt': 'Salt, table', 'maldon salt': 'Salt, table',
+  'tabasco': 'Sauce, ready-to-serve, pepper, TABASCO', 'tabasco sauce': 'Sauce, ready-to-serve, pepper, TABASCO', 'vinaigrette': 'Salad dressing, italian dressing, commercial, regular', 'italian dressing': 'Salad dressing, italian dressing, commercial, regular',
+  'black-eyed peas': 'Cowpeas, common (blackeyes, crowder, southern), mature seeds, raw', 'black eyed peas': 'Cowpeas, common (blackeyes, crowder, southern), mature seeds, raw',
+  'urad dal': 'Mungo beans, mature seeds, raw', 'nutella': 'Chocolate-flavored hazelnut spread', 'cool whip': 'Dessert topping, semi solid, frozen', 'whipped topping': 'Dessert topping, semi solid, frozen',
+  'cacao': 'Cocoa, dry powder, unsweetened', 'cacao powder': 'Cocoa, dry powder, unsweetened', 'cacao nibs': 'Cocoa, dry powder, unsweetened',
+  'bisquick': ["MARTHA WHITE FOODS, Martha White's Buttermilk Biscuit Mix, dry", 'Pancakes, plain, dry mix, complete (includes buttermilk)'], 'baking mix': ["MARTHA WHITE FOODS, Martha White's Buttermilk Biscuit Mix, dry", 'Pancakes, plain, dry mix, complete (includes buttermilk)'],
+  'fingerling': 'Potatoes, gold, without skin, raw', 'fingerling potatoes': 'Potatoes, gold, without skin, raw', 'new potatoes': 'Potatoes, red, without skin, raw', 'baby potatoes': 'Potatoes, red, without skin, raw', 'red potatoes': 'Potatoes, red, without skin, raw', 'yukon gold potatoes': 'Potatoes, gold, without skin, raw',
+  'lentils': 'Lentils, dry', 'red lentils': ['Lentils, pink or red, raw', 'Lentils, dry'],
+  // second batch
+  'breadcrumb': BREADCRUMBS, 'chipotle': RED_CHILI, 'chipotle peppers in adobo': RED_CHILI, 'chipotle chiles in adobo': RED_CHILI, 'chipotles in adobo': RED_CHILI, 'chipotle chile in adobo': RED_CHILI, 'chipotle pepper in adobo': RED_CHILI, 'chipotle in adobo': RED_CHILI,
+  'red chilies': RED_CHILI, 'dried red chilies': RED_CHILI, 'dried red chiles': RED_CHILI, 'crushed red chile flakes': CHILI_FLAKES, 'ancho chile powder': 'Spices, chili powder', 'chipotle chile powder': 'Spices, chili powder', 'pimenton': 'Spices, paprika',
+  'harissa': 'Sauce, hot chile, sriracha', 'sambal': 'Sauce, hot chile, sriracha', 'sambal oelek': 'Sauce, hot chile, sriracha', 'gochujang': 'Sauce, hot chile, sriracha',
+  'thai red curry paste': 'Spices, curry powder', 'thai green curry paste': 'Spices, curry powder', 'jeera': 'Spices, cumin seed', 'white peppercorns': 'Spices, pepper, white', 'dried mint': ['Spearmint, dried', 'Spices, spearmint, dried'],
+  'galangal': 'Ginger root, raw', 'orange rind': 'Orange peel, raw', 'lemon rind': 'Lemon peel, raw', 'orange twist': 'Orange peel, raw', 'lemon twist': 'Lemon peel, raw',
+  'campari': LIQUEUR, 'aperol': LIQUEUR, 'creme de cacao': LIQUEUR, 'absinthe': SPIRIT, 'mezcal': SPIRIT, 'calvados': SPIRIT, 'kirsch': SPIRIT, 'vermouth': FORTIFIED, 'dry vermouth': FORTIFIED, 'sweet vermouth': FORTIFIED,
+  'chardonnay': WHITE_WINE, 'sauvignon blanc': WHITE_WINE, 'cabernet sauvignon': 'Alcoholic beverage, wine, table, red', 'guinness': 'Alcoholic beverage, beer, regular, all', 'stout': 'Alcoholic beverage, beer, regular, all', 'lager': 'Alcoholic beverage, beer, regular, all',
+  'nori': 'Seaweed, laver, raw', 'kombu': 'Seaweed, kelp, raw', 'escarole': 'Endive, raw', 'frisee': 'Endive, raw', 'broccolini': 'Broccoli, raw', 'sweetcorn': 'Corn, sweet, yellow, raw', 'haricots verts': 'Beans, snap, green, raw',
+  'coleslaw': 'Fast foods, coleslaw', 'chicken bouillon granules': ['Soup, chicken broth or bouillon, dry', 'Soup, bouillon cubes and granules, low sodium, dry'], 'chicken bouillon': ['Soup, chicken broth or bouillon, dry', 'Soup, bouillon cubes and granules, low sodium, dry'],
+  'beef bouillon granules': ['Soup, beef broth or bouillon, powder, dry', 'Soup, bouillon cubes and granules, low sodium, dry'], 'fine grain sea salt': 'Salt, table', 'chicken cutlets': 'Chicken, breast, boneless, skinless, raw',
+  'san marzano tomatoes': 'Tomatoes, whole, canned, solids and liquids, with salt added', 'passata': ['Tomato, puree, canned', 'Tomato products, canned, puree, without salt added'], 'rotel': 'Tomatoes, canned, red, ripe, diced',
+  'ground flax': ['Flaxseed, ground', 'Seeds, flaxseed'], 'flaxseed': ['Flaxseed, ground', 'Seeds, flaxseed'], 'ground flaxseed': ['Flaxseed, ground', 'Seeds, flaxseed'], 'seltzer': 'Beverages, water, tap, drinking', 'liquid smoke': 'Beverages, water, tap, drinking',
+  'brioche': 'Bread, egg', 'challah': 'Bread, egg', 'ciabatta': 'Bread, french or vienna (includes sourdough)', 'flatbread': 'Bread, pita, white, enriched', 'masa harina': ['Corn flour, masa, enriched, white', 'Corn flour, yellow, masa, enriched'],
+  'bacon grease': 'Animal fat, bacon grease', 'bacon fat': 'Animal fat, bacon grease', 'lard': 'Lard', 'hamburger': 'Beef, ground, 80% lean meat / 20% fat, raw', 'gelatine': 'Gelatins, dry powder, unsweetened', 'gelatin': 'Gelatins, dry powder, unsweetened',
+  'lobster tails': 'Crustaceans, lobster, northern, raw', 'lobster': 'Crustaceans, lobster, northern, raw', 'craisins': 'Cranberries, dried, sweetened', 'dried cranberries': 'Cranberries, dried, sweetened',
+  'bocconcini': 'Cheese, mozzarella, whole milk', 'fresh mozzarella': 'Cheese, mozzarella, whole milk', 'chevre': 'Cheese, goat, soft type', 'goat cheese': 'Cheese, goat, soft type', 'velveeta': 'Cheese, pasteurized process, American, vitamin D fortified',
+  'channa dal': ['Chickpeas (garbanzo beans, bengal gram), mature seeds, raw', 'Chickpeas, (garbanzo beans, bengal gram), dry'], 'chana dal': ['Chickpeas (garbanzo beans, bengal gram), mature seeds, raw', 'Chickpeas, (garbanzo beans, bengal gram), dry'],
+  'bow tie pasta': PASTA, 'cocoa nibs': 'Cocoa, dry powder, unsweetened', 'speck': 'Ham, sliced, regular (approximately 11% fat)', 'ham hock': 'Ham, sliced, regular (approximately 11% fat)', 'ham hocks': 'Ham, sliced, regular (approximately 11% fat)',
+  'coconut palm sugar': 'Sugars, brown', 'coconut sugar': 'Sugars, brown', 'brown rice syrup': 'Syrups, corn, light', 'popped popcorn': 'Snacks, popcorn, air-popped', 'popcorn': 'Snacks, popcorn, air-popped',
+  'cornflakes': "Cereals ready-to-eat, KELLOGG, KELLOGG'S Corn Flakes", 'corn flakes': "Cereals ready-to-eat, KELLOGG, KELLOGG'S Corn Flakes", 'sprinkles': 'Sugars, granulated', 'sprinkle': 'Sugars, granulated', 'quark': 'Cottage cheese, full fat, large or small curd',
+});
+
 function rxIndex(common, usda) {
   const rows = [];
   common.forEach(r => rows.push({ ref: 'common:' + r.name, n: r.name, p: r.p, f: r.f, c: r.c, fb: r.fbr || 0, w: r.pw || null, s: r.portion || null, common: true }));
@@ -1136,12 +1221,31 @@ function rxIndex(common, usda) {
   }
   const byTok = new Map();
   for (const r of rows) for (const t of r.toks) (byTok.get(t) || byTok.set(t, []).get(t)).push(r);
-  const missing = Object.entries(RX_ALIASES).filter(([, n]) => !byName.has(normText(n))).map(([a, n]) => `${a} -> ${n}`);
-  return { rows, byName, byTok, missing };
+  // each alias -> the first of its names that is in this foods.js. Names are compared without punctuation, so
+  // "Bread crumbs, dry" and "Bread, crumbs, dry" are the same; if none is there, a food whose name has all the words of the first one
+  const bySquash = new Map();
+  for (const r of rows) { const k = rxSquash(r.n); if (!bySquash.has(k) || r.common) bySquash.set(k, r); }
+  const aliasRow = new Map(), missing = [], seen = new Map();
+  const resolve = names => {
+    for (const n of names) { const r = byName.get(normText(n)) || bySquash.get(rxSquash(n)); if (r) return r; }
+    const want = rxWords(names[0]);
+    let best = null;
+    for (const r of byTok.get(want[0]) || []) if (want.every(w => r.toks.has(w)) && (!best || r.n.length < best.n.length || (r.common && !best.common))) best = r;
+    return best;
+  };
+  for (const [a, v] of Object.entries(RX_ALIASES)) {
+    const names = [].concat(v), key = names.join('|');
+    if (!seen.has(key)) seen.set(key, resolve(names));
+    const r = seen.get(key);
+    if (r) aliasRow.set(a, r); else missing.push(`${a} -> ${names[0]}`);
+  }
+  return { rows, byName, byTok, aliasRow, missing };
 }
 
+function rxSquash(name) { return normText(name).replace(/[^a-z0-9%]+/g, ''); }
+
 function rxClean(food) {
-  let s = normText(food).replace(/\([^)]*\)/g, ' ').replace(/[*"]/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = normText(food).replace(/[\u2018\u2019`]/g, "'").replace(/\([^)]*\)/g, ' ').replace(/[*"]/g, ' ').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(a |an |some )/, '');
   return s;
 }
@@ -1149,16 +1253,16 @@ function rxClean(food) {
 function rxMatch(idx, food) {
   const raw = rxClean(food);
   if (!raw) return null;
-  const al = RX_ALIASES[raw] || RX_ALIASES[raw.replace(/s$/, '')];
-  if (al && idx.byName.has(normText(al))) return { r: idx.byName.get(normText(al)), how: 'alias' };
+  const al = idx.aliasRow.get(raw) || idx.aliasRow.get(raw.replace(/s$/, '')) || idx.aliasRow.get(raw.replace(/-/g, ' '));
+  if (al) return { r: al, how: 'alias' };
   const all = rxWords(raw);
   let core = all.filter(w => !RX_FLUFF.has(w) && !/^\d/.test(w));
   if (!core.length) core = all.filter(w => !/^\d/.test(w));
   if (!core.length) return null;
   // the alias list also works on the cleaned-up name: "freshly ground black pepper" -> "black pepper"
   const coreName = core.join(' ');
-  const al2 = RX_ALIASES[coreName];
-  if (al2 && idx.byName.has(normText(al2))) return { r: idx.byName.get(normText(al2)), how: 'alias' };
+  const al2 = idx.aliasRow.get(coreName) || idx.aliasRow.get(coreName.replace(/s$/, ''));
+  if (al2) return { r: al2, how: 'alias' };
   // the food is usually the last word ("cheddar cheese" -> cheese); if no food has that word, try the one before
   let hi = core.length - 1;
   while (hi > 0 && !idx.byTok.has(core[hi])) hi--;
