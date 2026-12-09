@@ -638,6 +638,22 @@ body.sheet-open { overflow: hidden; }
 </head>
 <body>
 <div class="load-error hidden" id="loadError" role="alert"></div>
+<script>
+// set up before the app's own files load, so an error inside them (e.g. a half-uploaded file) is shown here too
+window.addEventListener('error', function (e) {
+  var box = document.getElementById('loadError'); if (!box) return;
+  var f = (e.filename || '').split('/').pop().split('?')[0];
+  box.textContent = 'Something went wrong: ' + (e.message || 'unknown error') + (f ? ' (' + f + (e.lineno ? ' line ' + e.lineno : '') + ')' : '');
+  box.classList.remove('hidden');
+});
+setTimeout(function () {
+  var t = document.getElementById('connText'), box = document.getElementById('loadError');
+  if (t && /^Connecting/.test(t.textContent) && box && box.classList.contains('hidden')) {
+    box.textContent = 'Still connecting to Firebase after 20 seconds. Try a hard refresh (Ctrl+Shift+R, or close and reopen the page on iPhone); if it stays, open the browser console and send the red error.';
+    box.classList.remove('hidden');
+  }
+}, 20000);
+</script>
 <div class="app">
 
   <header>
