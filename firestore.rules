@@ -6,6 +6,7 @@ rules_version = '2';
 // - Anonymous sign-ins can no longer write.
 // - Recipes (Recipes tab) work the same way: anyone can read, signed-in people add, only the author or an admin changes or deletes.
 //   Their photos are separate documents in recipe_photos (each under 1 MB), which can be added and deleted but not changed.
+// - Likes: signed-in people can like a recipe once and take back only their own like; the like count can only move with a like.
 // If your project has other rules (other apps), add the "match /artifacts/..." blocks below inside your existing
 // "match /databases/{database}/documents" block, and make sure no broader rule (for example one ending in
 // {document=**} that allows writes) also covers these paths: Firestore allows a write if ANY matching rule allows it.
@@ -87,6 +88,43 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update: if false;
       allow delete: if signedIn() && (author(resource.data) == request.auth.uid || isAdmin());
+    }
+
+    // likes (Recipes tab): one document per person and recipe, id "<recipe>__<uid>", plus one count document per recipe.
+    // A like and its count change together (one transaction), so each person can add or take back only their own like,
+    // and the count always moves by exactly one.
+    function likePath(appId, recipe, uid) {
+      return /databases/$(database)/documents/artifacts/$(appId)/public/data/recipe_likes/$(recipe + '__' + uid);
+    }
+    function countPath(appId, recipe) {
+      return /databases/$(database)/documents/artifacts/$(appId)/public/data/recipe_like_counts/$(recipe);
+    }
+    function countNow(appId, recipe) {
+      return exists(countPath(appId, recipe)) ? get(countPath(appId, recipe)).data.n : 0;
+    }
+    match /artifacts/{appId}/public/data/recipe_likes/{likeId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'recipe', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.recipe is string && request.resource.data.recipe.size() <= 100
+        && likeId == request.resource.data.recipe + '__' + request.auth.uid
+        && request.resource.data.at == request.time
+        && getAfter(countPath(appId, request.resource.data.recipe)).data.n == countNow(appId, request.resource.data.recipe) + 1;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid
+        && getAfter(countPath(appId, resource.data.recipe)).data.n == countNow(appId, resource.data.recipe) - 1;
+    }
+    match /artifacts/{appId}/public/data/recipe_like_counts/{recipe} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1
+        && !exists(likePath(appId, recipe, request.auth.uid)) && existsAfter(likePath(appId, recipe, request.auth.uid));
+      allow update: if signedIn() && request.resource.data.keys().hasOnly(['n'])
+        && ((request.resource.data.n == resource.data.n + 1
+              && !exists(likePath(appId, recipe, request.auth.uid)) && existsAfter(likePath(appId, recipe, request.auth.uid)))
+          || (request.resource.data.n == resource.data.n - 1
+              && exists(likePath(appId, recipe, request.auth.uid)) && !existsAfter(likePath(appId, recipe, request.auth.uid))));
+      allow delete: if isAdmin();
     }
 
     // category changes made by the admin (kept across data refreshes); everyone can read them

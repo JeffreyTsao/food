@@ -878,7 +878,11 @@ function recipeFiles(recipes, files) {
   files.set('r/picks.json', '[' + picks.map(x => JSON.stringify(x)).join(',\n') + ']');
   const count = { ok: 0, check: 0, partial: 0 };
   for (const r of recipes) count[r.v] = (count[r.v] || 0) + 1;
-  return { count: recipes.length, bucket: RX_BUCKET, imgBase: base, split, big: bigShards(shards), verified: count, picks: picks.length };
+  // recipe sources for the Source menu, most recipes first
+  const bySrc = new Map();
+  for (const r of recipes) if (r.src) bySrc.set(r.src, (bySrc.get(r.src) || 0) + 1);
+  const sources = [...bySrc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60);
+  return { count: recipes.length, bucket: RX_BUCKET, imgBase: base, split, big: bigShards(shards), verified: count, picks: picks.length, sources };
 }
 async function buildCloudflare(opt) {
   const W = await readFoodsJs(opt.foods);

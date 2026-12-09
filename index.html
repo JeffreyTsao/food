@@ -489,6 +489,20 @@ body.sheet-open { overflow: hidden; }
 .rx-kcal { font-size: 13px; color: var(--ink-2); }
 .rx-macros { font-size: 12.5px; color: var(--ink-2); }
 .rx-macros small { color: var(--muted); font-size: 11.5px; }
+.rx-macros i { font-style: normal; color: var(--muted); }
+.rx-select { display: inline-flex; align-items: center; gap: 6px; font: 600 13px var(--font); color: var(--muted); }
+.rx-select select { font: 600 13.5px var(--font); min-height: 36px; padding: 6px 28px 6px 12px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); max-width: 190px; }
+.rx-likes { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: auto; }
+.rx-likes.on { color: #e0245e; }
+.rx-likerow { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.rx-like { font: 600 14px var(--font); min-height: 36px; padding: 6px 14px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; }
+.rx-like.on { color: #e0245e; border-color: #f4b6c8; background: #fff0f4; }
+.rx-like:disabled { opacity: .6; }
+.rx-likecount { font-size: 13px; color: var(--muted); }
+.rx-vt td i { font-style: normal; color: var(--muted); font-size: 12px; margin-left: 3px; }
+.rx-mapbtn { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; padding: 3px 8px; min-height: 26px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--accent-press); font: 600 12px var(--font); cursor: pointer; }
+.rx-mapbtn svg { width: 13px; height: 13px; }
+.rx-ing .rx-match + .rx-mapbtn { margin-left: 0; }
 .pill { display: inline-block; font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 100px; }
 .pill.good { background: var(--accent-tint); color: var(--accent-press); }
 .pill.warn { background: var(--warn-tint); color: var(--warn); }
@@ -594,6 +608,9 @@ body.sheet-open { overflow: hidden; }
   .ed-tot-status { display: none; }
   .rx-chips { flex-wrap: wrap; }
   .rx-chips .btn.primary { margin-left: auto; }
+  .rx-select { flex: 1 1 40%; min-width: 0; }
+  .rx-select > span { display: none; }
+  .rx-select select { width: 100%; max-width: none; }
   .rx-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .rx-body { padding: 9px 10px 11px; }
   .rx-name { font-size: 14.5px; }
@@ -806,7 +823,12 @@ body.sheet-open { overflow: hidden; }
       </div>
       <div class="btn-row rx-chips">
         <button class="chip" id="rxOnlyGood" type="button" aria-pressed="false">Within carb guideline</button>
-        <button class="chip" id="rxOnlyOk" type="button" aria-pressed="false">Ingredients add up</button>
+        <button class="chip" id="rxOnlyOk" type="button" aria-pressed="true" title="The ingredients, matched to foods in this app, add up to about the protein, fat and carbs the recipe states">PFC confirmed</button>
+        <button class="chip" id="rxOnlyNotOk" type="button" aria-pressed="false" title="Recipes whose ingredients add up to different numbers, or could only be partly checked">PFC not confirmed</button>
+        <label class="rx-select"><span>Sort</span><select id="rxSort" aria-label="Sort recipes">
+          <option value="match">Best match</option><option value="likes">Most liked</option><option value="kcalUp">Fewest calories</option>
+          <option value="kcalDown">Most calories</option><option value="carbs">Lowest carb %</option></select></label>
+        <label class="rx-select"><span>Source</span><select id="rxSource" aria-label="Recipe source"><option value="">All sources</option></select></label>
         <button class="btn primary" id="rxAdd" type="button">Add recipe</button>
       </div>
     </div>

@@ -5,7 +5,7 @@
 //     "npm run recipes" (update-foods.mjs --recipes) and served from Cloudflare like the food data:
 //       r/picks.json   low-carb picks for the first screen
 //       r/s/<key>.json search pieces (short rows), r/d/<n>.json full recipes (manifest.recipes.bucket per file)
-//     Each one says whether its ingredients, matched to foods in this app, add up to the nutrition the recipe states.
+//     Each one says whether its PFC is confirmed: its ingredients, matched to foods in this app, add up to the nutrition the recipe states.
 //   * Recipes people add in the app (Google sign-in): Firestore collection "recipes", photos in "recipe_photos"
 //     (one document per photo, shrunk in the browser, so no paid Firebase Storage is needed).
 (function () {
@@ -87,6 +87,24 @@ async function dsPicks() {
   if (!ds.picks) { ds.picks = (async () => (await dsInfo()) ? (await P.foodApi.get('r/picks.json')) || [] : [])(); ds.picks.catch(() => { ds.picks = null; }); }
   return ds.picks;
 }
+// for "PFC not confirmed" with no search: the picks are all confirmed, so look through the first few recipe files instead
+async function dsBrowse() {
+  if (!ds.browse) {
+    ds.browse = (async () => {
+      const info = await dsInfo();
+      if (!info) return [];
+      const n = Math.min(8, Math.ceil(info.count / info.bucket));
+      const lists = await Promise.all(Array.from({ length: n }, (_, i) => P.foodApi.get(`r/d/${i}.json`).catch(() => [])));
+      return lists.flat().filter(Boolean).map(r => fromFull(info, r));
+    })();
+    ds.browse.catch(() => { ds.browse = null; });
+  }
+  return ds.browse;
+}
+function fromFull(info, r) {
+  const sv = r.sv || 1;
+  return { key: String(r.id), kind: 'd', id: r.id, n: r.n, s: r.src, img: imgOf(info, r.img), sv, p: r.st.p / sv, f: r.st.f / sv, c: r.st.c / sv, fb: (r.st.fb || 0) / sv, v: r.v, rank: 0 };
+}
 async function dsRecipe(id) {
   const info = await dsInfo();
   if (!info) return null;
@@ -118,6 +136,51 @@ function sumRows(rows) {
   for (const r of rows || []) { const m = rowMacros(r); t.p += m.p; t.f += m.f; t.c += m.c; t.fb += m.fb; }
   return t;
 }
+// =====================================================================
+// Likes: recipe_likes/<recipe>__<uid> (one per person) + recipe_like_counts/<recipe> {n}, changed together in one transaction
+// =====================================================================
+const likes = { counts: null, mine: null, uid: null, top: null };
+async function loadLikeCounts(force = false) {
+  if (likes.counts && !force) return likes.counts;
+  await P.store.ready;
+  const fs = P.store.fs;
+  const snap = await fs.getDocs(fs.query(col('recipe_like_counts'), fs.orderBy('n', 'desc'), fs.limit(1000)));
+  likes.counts = new Map(snap.docs.map(d => [d.id, d.data().n || 0]));
+  return likes.counts;
+}
+async function loadMyLikes() {
+  await P.store.ready;
+  const u = P.store.user;
+  if (!u) { likes.mine = new Set(); likes.uid = null; return likes.mine; }
+  if (likes.mine && likes.uid === u.uid) return likes.mine;
+  const fs = P.store.fs;
+  const snap = await fs.getDocs(fs.query(col('recipe_likes'), fs.where('uid', '==', u.uid), fs.limit(5000)));
+  likes.mine = new Set(snap.docs.map(d => d.data().recipe));
+  likes.uid = u.uid;
+  return likes.mine;
+}
+const likeCount = key => (likes.counts && likes.counts.get(key)) || 0;
+const iLike = key => !!(likes.mine && likes.uid && likes.mine.has(key));
+async function toggleLike(key) {
+  const u = await P.requireUser();
+  if (!u) return false;
+  await loadMyLikes();
+  const fs = P.store.fs;
+  const lref = fs.doc(col('recipe_likes'), key + '__' + u.uid), cref = fs.doc(col('recipe_like_counts'), key);
+  const res = await fs.runTransaction(P.store.db, async tx => {
+    const [l, c] = [await tx.get(lref), await tx.get(cref)];
+    const cur = c.exists() ? (c.data().n || 0) : 0;
+    if (l.exists()) { tx.delete(lref); tx.set(cref, { n: Math.max(0, cur - 1) }); return { liked: false, n: Math.max(0, cur - 1) }; }
+    tx.set(lref, { uid: u.uid, recipe: key, at: fs.serverTimestamp() }); tx.set(cref, { n: cur + 1 });
+    return { liked: true, n: cur + 1 };
+  });
+  if (res.liked) likes.mine.add(key); else likes.mine.delete(key);
+  if (!likes.counts) likes.counts = new Map();
+  likes.counts.set(key, res.n);
+  return true;
+}
+const HEART = on => on ? '♥' : '♡';
+ 
 // one shape for cards and the detail view
 function fromCommunity(d) {
   const t = sumRows(d.ingredients), sv = Math.max(1, num(d.servings) || 1);
@@ -131,11 +194,12 @@ function fromShort(info, r) {
 // =====================================================================
 // List
 // =====================================================================
-const ui = { q: '', onlyGood: false, onlyOk: false, seq: 0, timer: null, shown: 60 };
+// PFC confirmed is on by default; "not confirmed" (for checking the matcher) is the opposite, and turning one on turns the other off
+const ui = { q: '', onlyGood: false, onlyOk: true, onlyNotOk: false, sort: 'match', source: '', seq: 0, timer: null, shown: 60 };
 const VERIFY = {
-  ok: ['ok', '✓', 'Ingredients add up', 'The ingredients, matched to foods in this app, add up to about the nutrition the recipe states.'],
-  check: ['check', '!', 'Numbers differ', 'The ingredients add up to notably different protein, fat or carbs than the recipe states.'],
-  partial: ['partial', '?', 'Partly checked', 'Some ingredients matched no food in this app, so the recipe could only be partly checked.'],
+  ok: ['ok', '✓', 'PFC confirmed', 'The ingredients, matched to foods in this app, add up to about the nutrition the recipe states.'],
+  check: ['check', '!', 'PFC not confirmed', 'The ingredients add up to notably different protein, fat or carbs than the recipe states.'],
+  partial: ['partial', '?', 'PFC partly checked', 'Some ingredients matched no food in this app, so the recipe could only be partly checked.'],
 };
 function card(x) {
   const s = split(x.p, x.f, x.c), z = zoneOf(s.cp);
@@ -145,14 +209,41 @@ function card(x) {
     <span class="rx-body">
       <span class="rx-name">${esc(x.n)}</span>
       <span class="rx-src">${esc(x.s || '')}</span>
-      <span class="rx-line"><span class="pill ${z}">${Math.round(s.cp)}% carbs</span><span class="rx-kcal">${Math.round(s.kcal)} kcal</span></span>
-      <span class="rx-macros">P ${fmt(x.p)} g · F ${fmt(x.f)} g · C ${fmt(x.c)} g <small>per serving</small></span>
+      <span class="rx-line"><span class="pill ${z}">${Math.round(s.cp)}% carbs</span><span class="rx-kcal">${Math.round(s.kcal)} kcal</span>${likeCount(x.key) || iLike(x.key) ? `<span class="rx-likes${iLike(x.key) ? ' on' : ''}" title="Likes">${HEART(iLike(x.key))} ${likeCount(x.key)}</span>` : ''}</span>
+      <span class="rx-macros">P ${fmt(x.p)} g <i>${Math.round(s.pp)}%</i> · F ${fmt(x.f)} g <i>${Math.round(s.fp)}%</i> · C ${fmt(x.c)} g <i>${Math.round(s.cp)}%</i> <small>per serving</small></span>
       ${ver ? `<span class="rx-ver ${ver[0]}" title="${esc(ver[3])}">${ver[1]} ${ver[2]}</span>` : x.kind === 'c' ? '<span class="rx-ver mine">Community recipe</span>' : ''}
     </span></button>`;
 }
 function filterRows(list) {
   const G = P.guideline().pct;
-  return list.filter(x => (!ui.onlyGood || split(x.p, x.f, x.c).cp <= G) && (!ui.onlyOk || x.kind === 'c' || x.v === 'ok'));
+  return list.filter(x => (!ui.onlyGood || split(x.p, x.f, x.c).cp <= G) && (!ui.onlyOk || x.kind === 'c' || x.v === 'ok')
+    && (!ui.onlyNotOk || (x.kind !== 'c' && x.v !== 'ok'))
+    && (!ui.source || (ui.source === COMMUNITY ? x.kind === 'c' : x.kind !== 'c' && x.s === ui.source)));
+}
+const COMMUNITY = '__community';
+const kcalOf = x => split(x.p, x.f, x.c).kcal;
+// Sort menu; "match" keeps each list's own order (search: name matches first; picks: as chosen)
+const SORTS = {
+  match: null,
+  likes: (a, b) => likeCount(b.key) - likeCount(a.key),
+  kcalUp: (a, b) => kcalOf(a) - kcalOf(b),
+  kcalDown: (a, b) => kcalOf(b) - kcalOf(a),
+  carbs: (a, b) => split(a.p, a.f, a.c).cp - split(b.p, b.f, b.c).cp,
+};
+function sorted(list) {
+  const f = SORTS[ui.sort];
+  return f ? list.map((x, i) => [x, i]).sort((a, b) => f(a[0], b[0]) || a[1] - b[1]).map(a => a[0]) : list;
+}
+// Source menu: the sources in the recipe collection (from the upload) plus any seen in results, most recipes first
+const seenSources = new Map();
+function renderSources(info, items) {
+  for (const x of items) if (x.kind !== 'c' && x.s && !seenSources.has(x.s)) seenSources.set(x.s, 0);
+  for (const [n, c] of (info && info.sources) || []) seenSources.set(n, c);
+  const sel = $('rxSource'), names = [...seenSources.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(e => e[0]);
+  if (ui.source && ui.source !== COMMUNITY && !names.includes(ui.source)) names.unshift(ui.source);
+  const html = `<option value="">All sources</option><option value="${COMMUNITY}">Community recipes</option>` + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = ui.source;
 }
 function section(title, items, more = '', note = '') {
   return `<section class="rx-section"><h2 class="rx-h">${title}</h2>${note}${items.length ? `<div class="rx-grid">${items.map(card).join('')}</div>` : ''}${more}</section>`;
@@ -165,23 +256,35 @@ async function renderList() {
   try { info = await dsInfo(); } catch (err) { infoErr = err; }
   let comm = [];
   try { comm = (await loadCommunity()).map(fromCommunity); communityErr = null; } catch (err) { communityErr = err; }
+  try { await Promise.all([loadLikeCounts(), loadMyLikes()]); } catch (err) { P.dbg({ source: 'Recipe likes', error: err.message }); }
   if (seq !== ui.seq) return;
   const qn = norm(q), words = qn.split(/\s+/).filter(Boolean);
   const commHit = q ? comm.filter(x => words.every(w => norm(x.n + ' ' + (x.doc.notes || '') + ' ' + (x.doc.ingredients || []).map(r => r.food ? r.food.n : r.t).join(' ')).includes(w))) : comm;
-  const commShown = filterRows(commHit);
+  const commShown = sorted(filterRows(commHit));
   let html = '';
   const commNote = communityErr ? `<p class="rx-note err">Community recipes could not be loaded: ${esc(communityErr.message)}</p>` : '';
   if (!q) {
-    html += section('Community recipes', commShown, '',
+    if (!ui.onlyNotOk && (!ui.source || ui.source === COMMUNITY)) html += section('Community recipes', commShown, '',
       commNote || (comm.length ? '' : '<p class="rx-note">No recipes added yet. Tap <b>Add recipe</b> to add the first one.</p>'));
-    if (info) {
+    if (info && ui.source === COMMUNITY) renderSources(info, []);
+    else if (info) {
       box.innerHTML = html + '<p class="rx-note">Loading recipes…</p>';
       let picks = [];
-      try { picks = (await dsPicks()).map(r => fromShort(info, r)); } catch (err) { if (seq === ui.seq) box.innerHTML = html + `<p class="rx-note err">Recipes could not be loaded: ${esc(err.message)}</p>`; return; }
+      let liked = [];
+      try {
+        picks = ui.onlyNotOk ? await dsBrowse() : (await dsPicks()).map(r => fromShort(info, r));
+        if (ui.sort === 'likes') liked = await mostLiked(info);
+      } catch (err) { if (seq === ui.seq) box.innerHTML = html + `<p class="rx-note err">Recipes could not be loaded: ${esc(err.message)}</p>`; return; }
       if (seq !== ui.seq) return;
-      const shown = filterRows(picks);
-      html += section('Low-carb picks', shown.slice(0, ui.shown), shown.length > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '',
-        `<p class="rx-note">${info.count.toLocaleString()} recipes from the web, each checked against its ingredients. Search above to find any of them.</p>`);
+      renderSources(info, picks);
+      if (ui.sort === 'likes') {
+        const lk = filterRows(liked);
+        html += section('Most liked', lk.slice(0, 60), '', lk.length ? '' : '<p class="rx-note">No liked recipes yet with these filters. Open a recipe and tap ♡ Like.</p>');
+      }
+      const shown = sorted(filterRows(picks));
+      html += section(ui.onlyNotOk ? 'PFC not confirmed' : 'Low-carb picks', shown.slice(0, ui.shown), shown.length > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '',
+        ui.onlyNotOk ? `<p class="rx-note">A sample of recipes whose ingredients don’t add up to the stated protein, fat or carbs, or that could only be partly checked. Search above to find more.</p>`
+          : `<p class="rx-note">${info.count.toLocaleString()} recipes from the web, each checked against its ingredients. Search above to find any of them.</p>`);
     } else html += datasetMissing(infoErr);
     box.innerHTML = html;
     return;
@@ -193,13 +296,24 @@ async function renderList() {
     catch (err) { if (seq === ui.seq) box.innerHTML = (commShown.length ? section('Community recipes', commShown) : '') + `<p class="rx-note err">Search failed: ${esc(err.message)}</p>`; return; }
   }
   if (seq !== ui.seq) return;
-  const shown = filterRows(found).sort((a, b) => a.rank - b.rank || (ui.onlyGood ? split(a.p, a.f, a.c).cp - split(b.p, b.f, b.c).cp : 0) || a.n.localeCompare(b.n));
+  renderSources(info, found);
+  const shown = sorted(filterRows(found).sort((a, b) => a.rank - b.rank || (ui.onlyGood ? split(a.p, a.f, a.c).cp - split(b.p, b.f, b.c).cp : 0) || a.n.localeCompare(b.n)));
   html = commShown.length ? section('Community recipes', commShown) : commNote;
   if (info) html += section(`Recipes (${shown.length.toLocaleString()})`, shown.slice(0, ui.shown),
     shown.length > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '',
-    shown.length ? '' : `<p class="rx-note">No recipe matches “${esc(q)}”${ui.onlyGood || ui.onlyOk ? ' with these filters' : ''}.</p>`);
+    shown.length ? '' : `<p class="rx-note">No recipe matches “${esc(q)}”${ui.onlyGood || ui.onlyOk || ui.onlyNotOk || ui.source ? ' with these filters' : ''}.</p>`);
   else html += datasetMissing(infoErr);
   box.innerHTML = html;
+}
+// the most-liked recipes (up to 60), loaded from their recipe files; community ones come from the loaded list
+async function mostLiked(info) {
+  const top = [...(likes.counts || new Map()).entries()].filter(e => e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 60);
+  const out = await Promise.all(top.map(async ([key]) => {
+    if (key.startsWith('c-')) { const d = (community || []).find(r => r.id === key.slice(2)); return d ? fromCommunity(d) : null; }
+    if (!info || !/^\d+$/.test(key)) return null;
+    try { const r = await dsRecipe(+key); return r ? fromFull(info, r) : null; } catch (_) { return null; }
+  }));
+  return out.filter(Boolean);
 }
 function datasetMissing(err) {
   if (err) return `<p class="rx-note err">Recipes could not be loaded: ${esc(err.message)}</p>`;
@@ -210,9 +324,18 @@ $('rxSearch').addEventListener('input', () => {
   ui.timer = setTimeout(() => { ui.q = $('rxSearch').value; ui.shown = 60; renderList(); }, 300);
 });
 $('rxSearchClear').addEventListener('click', () => { $('rxSearch').value = ''; ui.q = ''; ui.shown = 60; renderList(); $('rxSearch').focus(); });
-for (const [id, k] of [['rxOnlyGood', 'onlyGood'], ['rxOnlyOk', 'onlyOk']]) {
-  $(id).addEventListener('click', () => { ui[k] = !ui[k]; $(id).setAttribute('aria-pressed', ui[k]); ui.shown = 60; renderList(); });
+const CHIPS = [['rxOnlyGood', 'onlyGood'], ['rxOnlyOk', 'onlyOk'], ['rxOnlyNotOk', 'onlyNotOk']];
+for (const [id, k] of CHIPS) {
+  $(id).addEventListener('click', () => {
+    ui[k] = !ui[k];
+    if (ui[k] && k === 'onlyOk') ui.onlyNotOk = false;
+    if (ui[k] && k === 'onlyNotOk') ui.onlyOk = false;
+    for (const [id2, k2] of CHIPS) $(id2).setAttribute('aria-pressed', ui[k2]);
+    ui.shown = 60; renderList();
+  });
 }
+$('rxSort').addEventListener('change', () => { ui.sort = $('rxSort').value; ui.shown = 60; renderList(); });
+$('rxSource').addEventListener('change', () => { ui.source = $('rxSource').value; ui.shown = 60; renderList(); });
 $('rxList').addEventListener('click', e => {
   const more = e.target.closest('[data-more]');
   if (more) { ui.shown += 60; renderList(); return; }
@@ -292,26 +415,29 @@ function renderDetail() {
     const img = imgOf(x.info, r.img);
     const src = safeUrl(r.u);
     html += img ? `<img class="rx-hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+    html += likeBtn(x.key);
     html += `<p class="rx-meta">${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : esc(r.src || '')}${r.tw ? ` · ${fmt(r.tw)} g in all` : ''}</p>`;
     const tags = [...(r.dl || []), ...(r.cu || []), ...(r.dt || [])];
     if (tags.length) html += `<p class="rx-tags">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</p>`;
     html += macroBlock(perServing.p, perServing.f, perServing.c, perServing.fb, sv);
     // the check: the recipe's own numbers next to the sum of its ingredients
     const ver = VERIFY[r.v] || VERIFY.partial;
+    const sa = split(st.p, st.f, st.c), sb = split(cm.p, cm.f, cm.c), PK = { p: 'pp', f: 'fp', c: 'cp' };
     const row = (label, k) => {
       const a = st[k] / sv, b = cm[k] / sv, off = (r.off || []).includes(k);
-      return `<tr class="${off ? 'off' : ''}"><th>${label}</th><td>${fmt(a)}${k === 'k' ? '' : ' g'}</td><td>${fmt(b)}${k === 'k' ? '' : ' g'}</td></tr>`;
+      const pc = sp => PK[k] ? ` <i>${Math.round(sp[PK[k]])}%</i>` : '';
+      return `<tr class="${off ? 'off' : ''}"><th>${label}</th><td>${fmt(a)}${k === 'k' ? '' : ' g'}${pc(sa)}</td><td>${fmt(b)}${k === 'k' ? '' : ' g'}${pc(sb)}</td></tr>`;
     };
     html += `<section class="rx-verify ${ver[0]}">
       <h3><span class="rx-ver ${ver[0]}">${ver[1]} ${ver[2]}</span></h3>
       <p>${esc(ver[3])}${r.v === 'partial' ? ` Matched: ${Math.round((r.cov || 0) * 100)}% of the weight.` : ''}${r.v === 'check' ? ` Differs: ${(r.off || []).map(k => ({ p: 'protein', f: 'fat', c: 'carbs' })[k]).join(', ')}.` : ''}</p>
-      <table class="rx-vt"><thead><tr><th>Per serving</th><th>Recipe says</th><th>Ingredients add up to</th></tr></thead>
+      <table class="rx-vt"><thead><tr><th>Per serving</th><th>Recipe says</th><th>Ingredients total</th></tr></thead>
       <tbody>${row('Protein', 'p')}${row('Fat', 'f')}${row('Carbs', 'c')}${row('Calories', 'k')}</tbody></table>
       <p class="rx-small">Allowed difference: 3 g or 25%, whichever is more. Each ingredient’s weight comes from the recipe data; the food it was matched to is shown below.</p>
     </section>`;
-    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map(it => {
+    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map((it, i) => {
       const k = it.g / 100;
-      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}<span class="rx-match">${it.m ? '→ ' + esc(it.m) : 'no matching food in the app'}</span></td>
+      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}<span class="rx-match">${it.m ? '→ ' + esc(it.m) : 'no matching food in the app'}</span>${it.m ? mapBtn(`d:${i}`) : ''}</td>
         <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>`;
     }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     html += `<h3 class="rx-h3">Instructions</h3><p>${src ? `The steps are on the recipe’s own page: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : 'This recipe has no instructions.'}</p>`;
@@ -327,12 +453,13 @@ function renderDetail() {
     if (num(d.timeMin)) bits.push(`⏱ ${timeText(num(d.timeMin))}`);
     bits.push(`Serves ${fmt(sv)}`);
     if (d.basedOn && safeUrl(d.basedOn.u)) bits.push(`adapted from <a href="${esc(safeUrl(d.basedOn.u))}" target="_blank" rel="noopener">${esc(d.basedOn.n || 'the original')} ↗</a>`);
+    html += likeBtn(x.key);
     html += `<p class="rx-meta">${bits.join(' · ')}</p>`;
     html += macroBlock(perServing.p, perServing.f, perServing.c, perServing.fb, sv);
-    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${(d.ingredients || []).map(row => {
+    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${(d.ingredients || []).map((row, i) => {
       const m = rowMacros(row), fd = row.food;
       const from = fd ? [row.t ? shortName(fd.n) : '', fd.v || sourceName(fd.ref)].filter(Boolean).join(' · ') : '';
-      return `<tr class="${fd ? '' : 'nomatch'}"><td>${esc(rowText(row))}${fd ? (from ? `<span class="rx-match">${esc(from)}</span>` : '') : '<span class="rx-match">not counted</span>'}</td>
+      return `<tr class="${fd ? '' : 'nomatch'}"><td>${esc(rowText(row))}${fd ? (from ? `<span class="rx-match">${esc(from)}</span>` : '') + mapBtn(`c:${i}`) : '<span class="rx-match">not counted</span>'}</td>
         <td class="num">${row.g ? fmt(row.g) + ' g' : ''}</td><td class="num rx-pfc">${fd ? `P ${fmt(m.p)} · F ${fmt(m.f)} · C ${fmt(m.c)}` : '—'}</td></tr>`;
     }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     if ((d.equipment || []).length) html += `<h3 class="rx-h3">Equipment</h3><ul class="rx-equip">${d.equipment.map(e => {
@@ -373,10 +500,35 @@ function rowText(row) {
 }
 const shortName = n => P.shownName(n, '').replace(/,\s*(raw|unprepared)$/i, '');
  
+const PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-11a6 6 0 0 1 12 0c0 5.7-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>';
+function likeBtn(key) {
+  const on = iLike(key), n = likeCount(key);
+  return `<p class="rx-likerow"><button class="rx-like${on ? ' on' : ''}" type="button" data-act="like" aria-pressed="${on}">${HEART(on)} ${on ? 'Liked' : P.store.user ? 'Like' : 'Sign in to like'}</button>
+    <span class="rx-likecount">${n === 1 ? '1 like' : `${n.toLocaleString()} likes`}</span></p>`;
+}
+const mapBtn = id => `<button class="rx-mapbtn" type="button" data-map="${id}" title="See this food on the Food map">${PIN}Food map</button>`;
 $('rxDetail').addEventListener('click', async e => {
+  const mb = e.target.closest('[data-map]');
+  if (mb && current) {
+    const [kind, i] = mb.dataset.map.split(':'), x = current;
+    let fd = null;
+    if (kind === 'd' && x.kind === 'd') { const it = x.r.ing[+i]; if (it && it.m) fd = { ref: it.r, n: it.m, p: it.p, f: it.f, c: it.c, fb: it.fb || 0, w: it.w || null, s: it.s || null, so: false }; }
+    if (kind === 'c' && x.kind === 'c') { const row = (x.doc.ingredients || [])[+i]; if (row && row.food) fd = row.food; }
+    if (!fd) return;
+    closeRecipe(true);          // Back returns to this recipe (its address stays in the history)
+    try { await P.showFoodOnMap(fd); } catch (err) { console.error(err); }
+    return;
+  }
   const b = e.target.closest('[data-act]');
   if (!b || !current) return;
   const x = current, act = b.dataset.act;
+  if (act === 'like') {
+    b.disabled = true;
+    try { if (await toggleLike(x.key)) { if (current === x) renderDetail(); if (listShown) renderList(); } }
+    catch (err) { console.error(err); P.toast($('rxDetailToast'), 'Could not save the like: ' + err.message, true, 0); }
+    finally { b.disabled = false; }
+    return;
+  }
   if (act === 'calc') {
     const ps = x.perServing, name = x.kind === 'd' ? x.r.n : x.doc.name;
     closeRecipe(true);
@@ -813,7 +965,7 @@ window.PFC_RECIPES = {
     syncFromUrl();
   },
   onGuideline() { if (listShown) renderList(); if (current) renderDetail(); if (!edSheet.classList.contains('hidden')) renderTotals(); },
-  onAccount() { if (current) renderDetail(); $('rxAdd').textContent = P.store.user ? 'Add recipe' : 'Sign in to add a recipe'; },
+  onAccount() { likes.mine = null; if (listShown) loadMyLikes().then(() => { renderList(); if (current) renderDetail(); }, () => {}); if (current) renderDetail(); $('rxAdd').textContent = P.store.user ? 'Add recipe' : 'Sign in to add a recipe'; },
 };
 window.PFC_RECIPES.onAccount();
 // foods_config.js opened the first tab before this file ran
