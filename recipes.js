@@ -39,7 +39,12 @@ const ds = { info: undefined, picks: null, searches: new Map() };
 async function dsInfo() {
   if (ds.info !== undefined) return ds.info;
   if (!P.foodApi.on) return (ds.info = null);
-  try { ds.info = (await P.foodApi.manifest()).recipes || null; } catch (err) { P.dbg({ source: 'Recipes', error: err.message }); ds.info = null; throw err; }
+  try {
+    let m = await P.foodApi.manifest();
+    // this browser may have saved the food data list before the recipes were uploaded: check Cloudflare once
+    if (!m.recipes && P.foodApi.refresh) m = await P.foodApi.refresh();
+    ds.info = m.recipes || null;
+  } catch (err) { P.dbg({ source: 'Recipes', error: err.message }); ds.info = undefined; throw err; }
   return ds.info;
 }
 const imgOf = (info, im) => !im ? '' : /^https?:\/\//.test(im) ? im : info && info.imgBase ? info.imgBase + im : '';

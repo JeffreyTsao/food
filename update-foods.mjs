@@ -862,7 +862,7 @@ function recipeFiles(recipes, files) {
   const per = (r, k) => r1(r.st[k] / r.sv);
   const words = a => (a || []).join(' ');
   const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v,
-    h: [words(r.cu), words(r.dt), words(r.mt)].join(' ').trim() });
+    h: [words(r.cu), words(r.dt)].join(' ').trim() });   // not meal type: "lunch/dinner" is on most recipes and made one huge search piece
   const rows = recipes.map(short);
   const { shards, split } = makeShards(recipes.map((r, i) => r.n + ' ' + rows[i].h));
   for (const [k, ids] of shards) files.set(`r/s/${k}.json`, '[' + [...ids].sort((a, b) => a - b).map(i => JSON.stringify(rows[i])).join(',\n') + ']');
