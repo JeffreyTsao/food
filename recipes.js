@@ -1,0 +1,817 @@
+// recipes.js — the Recipes tab of the PFC app (index.html). Loaded after foods_config.js, which shares its helpers as window.PFC.
+//
+// Two kinds of recipes:
+//   * Recipes from the Hugging Face dataset datahiveai/recipes-with-nutrition (CC BY-NC 4.0), prepared by
+//     "npm run recipes" (update-foods.mjs --recipes) and served from Cloudflare like the food data:
+//       r/picks.json   low-carb picks for the first screen
+//       r/s/<key>.json search pieces (short rows), r/d/<n>.json full recipes (manifest.recipes.bucket per file)
+//     Each one says whether its ingredients, matched to foods in this app, add up to the nutrition the recipe states.
+//   * Recipes people add in the app (Google sign-in): Firestore collection "recipes", photos in "recipe_photos"
+//     (one document per photo, shrunk in the browser, so no paid Firebase Storage is needed).
+(function () {
+'use strict';
+const P = window.PFC;
+if (!P || !document.getElementById('tab-recipes')) return;
+const $ = id => document.getElementById(id);
+const { esc, num } = P;
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const r1 = v => Math.round(v * 10) / 10;
+const fmt = v => { const x = Math.abs(v) >= 100 ? Math.round(v) : r1(v); return x.toLocaleString(); };
+const safeUrl = u => /^https?:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : '';
+const safeImg = u => /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u || '') ? u : '';
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; } };
+const col = name => P.store.fs.collection(P.store.db, 'artifacts', P.FIREBASE_CONFIG.appId, 'public', 'data', name);
+const STOP = new Set(['and', 'with', 'without', 'or', 'of', 'in', 'the', 'to', 'from', 'for', 'made', 'added', 'not', 'no', 'oz', 'fl', 'ns', 'nfs']);
+const MAX_PHOTOS = 6, MAX_INGREDIENTS = 100, MAX_STEPS = 100, MAX_EQUIPMENT = 50;
+ 
+// carbs as % of calories (total carbs), the same check as the other tabs
+function split(p, f, c) {
+  const kcal = p * 4 + f * 9 + c * 4;
+  const pct = v => kcal ? v / kcal * 100 : 0;
+  return { kcal, pp: pct(p * 4), fp: pct(f * 9), cp: pct(c * 4) };
+}
+const zoneOf = cp => P.carbZone(cp);
+ 
+// =====================================================================
+// Data: dataset recipes (Cloudflare)
+// =====================================================================
+const ds = { info: undefined, picks: null, searches: new Map() };
+async function dsInfo() {
+  if (ds.info !== undefined) return ds.info;
+  if (!P.foodApi.on) return (ds.info = null);
+  try { ds.info = (await P.foodApi.manifest()).recipes || null; } catch (err) { P.dbg({ source: 'Recipes', error: err.message }); ds.info = null; throw err; }
+  return ds.info;
+}
+const imgOf = (info, im) => !im ? '' : /^https?:\/\//.test(im) ? im : info && info.imgBase ? info.imgBase + im : '';
+function keysFor(tok, sp) {
+  let k = tok.slice(0, 2);
+  while (sp[k] != null && tok.length > k.length) k = tok.slice(0, k.length + 1);
+  if (sp[k] == null) return [k];
+  const out = [k];
+  for (const ch of sp[k]) { if (out.length >= 4) break; out.push(k + ch); }
+  return out;
+}
+async function dsSearch(q) {
+  const info = await dsInfo();
+  if (!info) return [];
+  const words = norm(q).split(/[^a-z0-9]+/).filter(Boolean);
+  const key = words.join(' ');
+  if (!ds.searches.has(key)) {
+    const p = (async () => {
+      const toks = words.filter(t => t.length >= 2 && !STOP.has(t));
+      if (!toks.length) return [];
+      const big = info.big || {}, cost = keys => keys.reduce((s, k) => s + (big[k] || 1000), 0);
+      const pick = toks.map(t => ({ t, keys: keysFor(t, info.split || {}) })).sort((a, b) => cost(a.keys) - cost(b.keys) || b.t.length - a.t.length)[0];
+      const parts = await Promise.all(pick.keys.map(k => P.foodApi.get(`r/s/${k}.json`)));
+      const seen = new Set(), out = [];
+      for (const r of parts.flat()) {
+        if (!r || seen.has(r.i)) continue;
+        seen.add(r.i);
+        const name = norm(r.n), hay = name + ' ' + norm(r.h || '');
+        if (!words.every(w => hay.includes(w))) continue;
+        out.push({ ...r, rank: words.every(w => name.includes(w)) ? 0 : 1 });
+      }
+      return out;
+    })();
+    ds.searches.set(key, p);
+    p.catch(() => ds.searches.delete(key));
+  }
+  return ds.searches.get(key);
+}
+async function dsPicks() {
+  if (!ds.picks) { ds.picks = (async () => (await dsInfo()) ? (await P.foodApi.get('r/picks.json')) || [] : [])(); ds.picks.catch(() => { ds.picks = null; }); }
+  return ds.picks;
+}
+async function dsRecipe(id) {
+  const info = await dsInfo();
+  if (!info) return null;
+  const list = await P.foodApi.get(`r/d/${Math.floor(id / info.bucket)}.json`);
+  return (list || []).find(r => r.id === id) || null;
+}
+ 
+// =====================================================================
+// Data: recipes added in the app (Firestore)
+// =====================================================================
+let community = null, communityErr = null;
+async function loadCommunity(force = false) {
+  if (community && !force) return community;
+  await P.store.ready;
+  const fs = P.store.fs;
+  const snap = await fs.getDocs(fs.query(col('recipes'), fs.orderBy('createdAt', 'desc'), fs.limit(500)));
+  community = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  return community;
+}
+// totals of a recipe added in the app, from its ingredient rows (each row keeps a copy of its food's values)
+function rowMacros(row) {
+  const fd = row.food;
+  if (!fd) return { p: 0, f: 0, c: 0, fb: 0 };
+  const k = fd.so ? num(row.q) : num(row.g) / 100;
+  return { p: num(fd.p) * k, f: num(fd.f) * k, c: num(fd.c) * k, fb: Math.min(num(fd.fb), num(fd.c)) * k };
+}
+function sumRows(rows) {
+  const t = { p: 0, f: 0, c: 0, fb: 0 };
+  for (const r of rows || []) { const m = rowMacros(r); t.p += m.p; t.f += m.f; t.c += m.c; t.fb += m.fb; }
+  return t;
+}
+// one shape for cards and the detail view
+function fromCommunity(d) {
+  const t = sumRows(d.ingredients), sv = Math.max(1, num(d.servings) || 1);
+  return { key: 'c-' + d.id, kind: 'c', doc: d, n: d.name, s: d.createdBy ? `Added by ${d.createdBy.name}` : 'Added in the app', img: safeImg(d.thumb),
+    sv, p: t.p / sv, f: t.f / sv, c: t.c / sv, fb: t.fb / sv, v: null, time: num(d.timeMin) };
+}
+function fromShort(info, r) {
+  return { key: String(r.i), kind: 'd', id: r.i, n: r.n, s: r.s, img: imgOf(info, r.im), sv: r.sv, p: r.p, f: r.f, c: r.c, fb: r.fb, v: r.v, rank: r.rank };
+}
+ 
+// =====================================================================
+// List
+// =====================================================================
+const ui = { q: '', onlyGood: false, onlyOk: false, seq: 0, timer: null, shown: 60 };
+const VERIFY = {
+  ok: ['ok', '✓', 'Ingredients add up', 'The ingredients, matched to foods in this app, add up to about the nutrition the recipe states.'],
+  check: ['check', '!', 'Numbers differ', 'The ingredients add up to notably different protein, fat or carbs than the recipe states.'],
+  partial: ['partial', '?', 'Partly checked', 'Some ingredients matched no food in this app, so the recipe could only be partly checked.'],
+};
+function card(x) {
+  const s = split(x.p, x.f, x.c), z = zoneOf(s.cp);
+  const ver = x.v && VERIFY[x.v];
+  return `<button class="rx-card" type="button" data-open="${esc(x.key)}">
+    <span class="rx-img">${x.img ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="rx-ph" aria-hidden="true">🍽</span></span>
+    <span class="rx-body">
+      <span class="rx-name">${esc(x.n)}</span>
+      <span class="rx-src">${esc(x.s || '')}</span>
+      <span class="rx-line"><span class="pill ${z}">${Math.round(s.cp)}% carbs</span><span class="rx-kcal">${Math.round(s.kcal)} kcal</span></span>
+      <span class="rx-macros">P ${fmt(x.p)} g · F ${fmt(x.f)} g · C ${fmt(x.c)} g <small>per serving</small></span>
+      ${ver ? `<span class="rx-ver ${ver[0]}" title="${esc(ver[3])}">${ver[1]} ${ver[2]}</span>` : x.kind === 'c' ? '<span class="rx-ver mine">Community recipe</span>' : ''}
+    </span></button>`;
+}
+function filterRows(list) {
+  const G = P.guideline().pct;
+  return list.filter(x => (!ui.onlyGood || split(x.p, x.f, x.c).cp <= G) && (!ui.onlyOk || x.kind === 'c' || x.v === 'ok'));
+}
+function section(title, items, more = '', note = '') {
+  return `<section class="rx-section"><h2 class="rx-h">${title}</h2>${note}${items.length ? `<div class="rx-grid">${items.map(card).join('')}</div>` : ''}${more}</section>`;
+}
+async function renderList() {
+  const box = $('rxList'), seq = ++ui.seq, q = ui.q.trim();
+  const G = P.guideline().pct;
+  $('rxOnlyGood').textContent = `Carbs ${G}% or under`;
+  let info = null, infoErr = null;
+  try { info = await dsInfo(); } catch (err) { infoErr = err; }
+  let comm = [];
+  try { comm = (await loadCommunity()).map(fromCommunity); communityErr = null; } catch (err) { communityErr = err; }
+  if (seq !== ui.seq) return;
+  const qn = norm(q), words = qn.split(/\s+/).filter(Boolean);
+  const commHit = q ? comm.filter(x => words.every(w => norm(x.n + ' ' + (x.doc.notes || '') + ' ' + (x.doc.ingredients || []).map(r => r.food ? r.food.n : r.t).join(' ')).includes(w))) : comm;
+  const commShown = filterRows(commHit);
+  let html = '';
+  const commNote = communityErr ? `<p class="rx-note err">Community recipes could not be loaded: ${esc(communityErr.message)}</p>` : '';
+  if (!q) {
+    html += section('Community recipes', commShown, '',
+      commNote || (comm.length ? '' : '<p class="rx-note">No recipes added yet. Tap <b>Add recipe</b> to add the first one.</p>'));
+    if (info) {
+      box.innerHTML = html + '<p class="rx-note">Loading recipes…</p>';
+      let picks = [];
+      try { picks = (await dsPicks()).map(r => fromShort(info, r)); } catch (err) { if (seq === ui.seq) box.innerHTML = html + `<p class="rx-note err">Recipes could not be loaded: ${esc(err.message)}</p>`; return; }
+      if (seq !== ui.seq) return;
+      const shown = filterRows(picks);
+      html += section('Low-carb picks', shown.slice(0, ui.shown), shown.length > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '',
+        `<p class="rx-note">${info.count.toLocaleString()} recipes from the web, each checked against its ingredients. Search above to find any of them.</p>`);
+    } else html += datasetMissing(infoErr);
+    box.innerHTML = html;
+    return;
+  }
+  box.innerHTML = (commShown.length ? section('Community recipes', commShown) : '') + '<p class="rx-note">Searching…</p>';
+  let found = [];
+  if (info) {
+    try { found = (await dsSearch(q)).map(r => fromShort(info, r)); }
+    catch (err) { if (seq === ui.seq) box.innerHTML = (commShown.length ? section('Community recipes', commShown) : '') + `<p class="rx-note err">Search failed: ${esc(err.message)}</p>`; return; }
+  }
+  if (seq !== ui.seq) return;
+  const shown = filterRows(found).sort((a, b) => a.rank - b.rank || (ui.onlyGood ? split(a.p, a.f, a.c).cp - split(b.p, b.f, b.c).cp : 0) || a.n.localeCompare(b.n));
+  html = commShown.length ? section('Community recipes', commShown) : commNote;
+  if (info) html += section(`Recipes (${shown.length.toLocaleString()})`, shown.slice(0, ui.shown),
+    shown.length > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '',
+    shown.length ? '' : `<p class="rx-note">No recipe matches “${esc(q)}”${ui.onlyGood || ui.onlyOk ? ' with these filters' : ''}.</p>`);
+  else html += datasetMissing(infoErr);
+  box.innerHTML = html;
+}
+function datasetMissing(err) {
+  if (err) return `<p class="rx-note err">Recipes could not be loaded: ${esc(err.message)}</p>`;
+  return `<p class="rx-note">The recipe collection isn’t uploaded yet${P.foodApi.on ? ' (run <code>npm run recipes</code>)' : ' (it needs the Cloudflare food data address in foods_config.js)'}.</p>`;
+}
+$('rxSearch').addEventListener('input', () => {
+  clearTimeout(ui.timer);
+  ui.timer = setTimeout(() => { ui.q = $('rxSearch').value; ui.shown = 60; renderList(); }, 300);
+});
+$('rxSearchClear').addEventListener('click', () => { $('rxSearch').value = ''; ui.q = ''; ui.shown = 60; renderList(); $('rxSearch').focus(); });
+for (const [id, k] of [['rxOnlyGood', 'onlyGood'], ['rxOnlyOk', 'onlyOk']]) {
+  $(id).addEventListener('click', () => { ui[k] = !ui[k]; $(id).setAttribute('aria-pressed', ui[k]); ui.shown = 60; renderList(); });
+}
+$('rxList').addEventListener('click', e => {
+  const more = e.target.closest('[data-more]');
+  if (more) { ui.shown += 60; renderList(); return; }
+  const b = e.target.closest('[data-open]');
+  if (b) openRecipe(b.dataset.open, true);
+});
+ 
+// =====================================================================
+// Detail
+// =====================================================================
+const sheet = $('recipeSheet');
+let current = null, pushedDetail = false;
+function setHash(h, push) { try { history[push ? 'pushState' : 'replaceState'](null, '', h); } catch (_) {} }
+async function openRecipe(key, push) {
+  if (push) {
+    // already showing a recipe address (e.g. back from the editor): replace it, so Back still returns to the list
+    const inDetail = /^#recipes?\//i.test(location.hash);
+    setHash('#recipes/' + key, !inDetail);
+    if (!inDetail) pushedDetail = true;
+  }
+  sheet.classList.remove('hidden');
+  document.body.classList.add('sheet-open');
+  $('rxDetail').innerHTML = '<p class="rx-note">Loading…</p>';
+  $('rxDetailTitle').textContent = 'Recipe';
+  try {
+    let x;
+    if (key.startsWith('c-')) {
+      const id = key.slice(2);
+      let d = community && community.find(r => r.id === id);
+      if (!d) { await P.store.ready; const s = await P.store.fs.getDoc(P.store.fs.doc(col('recipes'), id)); d = s.exists() ? { id: s.id, ...s.data() } : null; }
+      x = d && { kind: 'c', key, doc: d };
+    } else {
+      const r = await dsRecipe(+key);
+      x = r && { kind: 'd', key, r, info: await dsInfo() };
+    }
+    if (!x) { $('rxDetail').innerHTML = '<p class="rx-note err">This recipe wasn’t found. It may have been removed.</p>'; return; }
+    current = x;
+    renderDetail();
+  } catch (err) { console.error(err); $('rxDetail').innerHTML = `<p class="rx-note err">Could not load the recipe: ${esc(err.message)}</p>`; }
+}
+function closeRecipe(fromHistory = false) {
+  sheet.classList.add('hidden');
+  document.body.classList.remove('sheet-open');
+  current = null;
+  if (!fromHistory) {
+    if (pushedDetail) { pushedDetail = false; try { history.back(); } catch (_) {} }
+    else setHash('#recipes', false);
+  }
+}
+$('rxDetailClose').addEventListener('click', () => closeRecipe());
+sheet.addEventListener('click', e => { if (e.target === sheet) closeRecipe(); });
+ 
+function macroBlock(p, f, c, fb, sv) {
+  const s = split(p, f, c), [z, html] = P.statusHtml(s.cp);
+  return `<div class="rx-macro-card">
+    <canvas class="donut" id="rxDonut" width="132" height="132"></canvas>
+    <div class="legend-col">
+      <div class="legend">
+        <div class="legend-item"><span class="swatch protein"></span><span class="legend-label">Protein</span><span class="legend-value">${fmt(p)} g · ${s.pp.toFixed(0)}%</span></div>
+        <div class="legend-item"><span class="swatch fat"></span><span class="legend-label">Fat</span><span class="legend-value">${fmt(f)} g · ${s.fp.toFixed(0)}%</span></div>
+        <div class="legend-item"><span class="swatch carbs"></span><span class="legend-label">Carbs</span><span class="legend-value">${fmt(c)} g · ${s.cp.toFixed(0)}%</span></div>
+      </div>
+      <div class="kcal">${Math.round(s.kcal)} kcal per serving${fb ? ` · fiber ${fmt(fb)} g` : ''}${sv > 1 ? ` · serves ${fmt(sv)}` : ''}</div>
+    </div>
+  </div>
+  <div class="status-bar ${z}"><div class="dot"></div><div class="status-text">${html}</div></div>`;
+}
+function renderDetail() {
+  const x = current;
+  if (!x) return;
+  const u = P.store.user;
+  let html = '', perServing;
+  if (x.kind === 'd') {
+    const r = x.r, sv = r.sv || 1, st = r.st, cm = r.cm;
+    perServing = { p: st.p / sv, f: st.f / sv, c: st.c / sv, fb: (st.fb || 0) / sv };
+    $('rxDetailTitle').textContent = r.n;
+    const img = imgOf(x.info, r.img);
+    const src = safeUrl(r.u);
+    html += img ? `<img class="rx-hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+    html += `<p class="rx-meta">${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : esc(r.src || '')}${r.tw ? ` · ${fmt(r.tw)} g in all` : ''}</p>`;
+    const tags = [...(r.dl || []), ...(r.cu || []), ...(r.dt || [])];
+    if (tags.length) html += `<p class="rx-tags">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</p>`;
+    html += macroBlock(perServing.p, perServing.f, perServing.c, perServing.fb, sv);
+    // the check: the recipe's own numbers next to the sum of its ingredients
+    const ver = VERIFY[r.v] || VERIFY.partial;
+    const row = (label, k) => {
+      const a = st[k] / sv, b = cm[k] / sv, off = (r.off || []).includes(k);
+      return `<tr class="${off ? 'off' : ''}"><th>${label}</th><td>${fmt(a)}${k === 'k' ? '' : ' g'}</td><td>${fmt(b)}${k === 'k' ? '' : ' g'}</td></tr>`;
+    };
+    html += `<section class="rx-verify ${ver[0]}">
+      <h3><span class="rx-ver ${ver[0]}">${ver[1]} ${ver[2]}</span></h3>
+      <p>${esc(ver[3])}${r.v === 'partial' ? ` Matched: ${Math.round((r.cov || 0) * 100)}% of the weight.` : ''}${r.v === 'check' ? ` Differs: ${(r.off || []).map(k => ({ p: 'protein', f: 'fat', c: 'carbs' })[k]).join(', ')}.` : ''}</p>
+      <table class="rx-vt"><thead><tr><th>Per serving</th><th>Recipe says</th><th>Ingredients add up to</th></tr></thead>
+      <tbody>${row('Protein', 'p')}${row('Fat', 'f')}${row('Carbs', 'c')}${row('Calories', 'k')}</tbody></table>
+      <p class="rx-small">Allowed difference: 3 g or 25%, whichever is more. Each ingredient’s weight comes from the recipe data; the food it was matched to is shown below.</p>
+    </section>`;
+    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map(it => {
+      const k = it.g / 100;
+      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}<span class="rx-match">${it.m ? '→ ' + esc(it.m) : 'no matching food in the app'}</span></td>
+        <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>`;
+    }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
+    html += `<h3 class="rx-h3">Instructions</h3><p>${src ? `The steps are on the recipe’s own page: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : 'This recipe has no instructions.'}</p>`;
+    html += `<p class="rx-credit">From the <a href="https://huggingface.co/datasets/datahiveai/recipes-with-nutrition" target="_blank" rel="noopener">recipes-with-nutrition</a> dataset (CC BY-NC 4.0).</p>`;
+    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="calc">Open in calculator</button><button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button></div>`;
+  } else {
+    const d = x.doc, sv = Math.max(1, num(d.servings) || 1), t = sumRows(d.ingredients);
+    perServing = { p: t.p / sv, f: t.f / sv, c: t.c / sv, fb: t.fb / sv };
+    $('rxDetailTitle').textContent = d.name;
+    html += `<div class="rx-photos" id="rxPhotos">${(d.photos || []).length ? '<p class="rx-note">Loading photos…</p>' : safeImg(d.thumb) ? `<img class="rx-hero" src="${esc(safeImg(d.thumb))}" alt="">` : ''}</div>`;
+    const bits = [];
+    if (d.createdBy) bits.push(`Added by ${esc(d.createdBy.name)}`);
+    if (num(d.timeMin)) bits.push(`⏱ ${timeText(num(d.timeMin))}`);
+    bits.push(`Serves ${fmt(sv)}`);
+    if (d.basedOn && safeUrl(d.basedOn.u)) bits.push(`adapted from <a href="${esc(safeUrl(d.basedOn.u))}" target="_blank" rel="noopener">${esc(d.basedOn.n || 'the original')} ↗</a>`);
+    html += `<p class="rx-meta">${bits.join(' · ')}</p>`;
+    html += macroBlock(perServing.p, perServing.f, perServing.c, perServing.fb, sv);
+    html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${(d.ingredients || []).map(row => {
+      const m = rowMacros(row), fd = row.food;
+      const from = fd ? [row.t ? shortName(fd.n) : '', fd.v || sourceName(fd.ref)].filter(Boolean).join(' · ') : '';
+      return `<tr class="${fd ? '' : 'nomatch'}"><td>${esc(rowText(row))}${fd ? (from ? `<span class="rx-match">${esc(from)}</span>` : '') : '<span class="rx-match">not counted</span>'}</td>
+        <td class="num">${row.g ? fmt(row.g) + ' g' : ''}</td><td class="num rx-pfc">${fd ? `P ${fmt(m.p)} · F ${fmt(m.f)} · C ${fmt(m.c)}` : '—'}</td></tr>`;
+    }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
+    if ((d.equipment || []).length) html += `<h3 class="rx-h3">Equipment</h3><ul class="rx-equip">${d.equipment.map(e => {
+      const link = safeUrl(e.u);
+      return `<li>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener nofollow">${esc(e.n || hostOf(link))} ↗</a>` : esc(e.n)}</li>`;
+    }).join('')}</ul>`;
+    if ((d.steps || []).length) html += `<h3 class="rx-h3">Instructions</h3><ol class="rx-steps">${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
+    if (d.notes) html += `<h3 class="rx-h3">Notes</h3><p class="rx-notes">${esc(d.notes)}</p>`;
+    const mine = u && (u.uid === (d.createdBy && d.createdBy.uid) || P.isAdmin(u));
+    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="calc">Open in calculator</button>
+      ${mine ? '<button class="btn" type="button" data-act="edit">Edit</button><button class="btn danger" type="button" data-act="delete">Delete</button>' : `<button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button>`}</div>`;
+  }
+  html += '<div class="toast hidden" id="rxDetailToast"></div>';
+  $('rxDetail').innerHTML = html;
+  x.perServing = perServing;
+  P.drawDonut($('rxDonut'), (() => { const s = split(perServing.p, perServing.f, perServing.c); return [s.pp, s.fp, s.cp]; })(),
+    [P.MACRO.protein, P.MACRO.fat, P.MACRO.carbs], 'CARBS', 132);
+  if (x.kind === 'c' && (x.doc.photos || []).length) loadPhotos(x);
+}
+async function loadPhotos(x) {
+  const ids = x.doc.photos.slice(0, MAX_PHOTOS);
+  try {
+    await P.store.ready;
+    const snaps = await Promise.all(ids.map(id => P.store.fs.getDoc(P.store.fs.doc(col('recipe_photos'), id)).catch(() => null)));
+    if (current !== x) return;
+    const imgs = snaps.filter(s => s && s.exists()).map(s => safeImg(s.data().data)).filter(Boolean);
+    $('rxPhotos').innerHTML = imgs.length ? `<div class="rx-gallery${imgs.length > 1 ? ' many' : ''}">${imgs.map(src => `<img src="${src}" alt="">`).join('')}</div>` : '';
+  } catch (err) { if (current === x) $('rxPhotos').innerHTML = ''; console.warn(err); }
+}
+const timeText = m => m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`;
+function rowText(row) {
+  if (!row.food) return row.t || '';
+  if (row.t) return row.t;
+  const q = num(row.q), name = shortName(row.food.n);
+  if (row.u === 'portion') return `${q === 1 ? '' : fmt(q) + ' × '}${row.food.s || 'portion'} ${name}`;
+  if (row.u === 'serving') return `${fmt(q)} ${q === 1 ? 'serving' : 'servings'} ${name}`;
+  return `${fmt(q)} ${row.u} ${name}`;
+}
+const shortName = n => P.shownName(n, '').replace(/,\s*(raw|unprepared)$/i, '');
+ 
+$('rxDetail').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b || !current) return;
+  const x = current, act = b.dataset.act;
+  if (act === 'calc') {
+    const ps = x.perServing, name = x.kind === 'd' ? x.r.n : x.doc.name;
+    closeRecipe(true);
+    P.sendToCalculator({ name, vendor: x.kind === 'd' ? x.r.src : '', category: 'Mixed dishes', perServing: true,
+      per100: { p: r1(ps.p), f: r1(ps.f), c: r1(ps.c), fbr: r1(ps.fb || 0) }, source: x.kind === 'd' ? 'Recipe: ' + (x.r.u || x.r.n) : 'Recipe: ' + x.doc.name });
+    return;
+  }
+  if (act === 'copy' || act === 'edit') {
+    try { if (!await P.requireUser()) return; } catch (err) { P.toast($('rxDetailToast'), err.message, true, 0); return; }
+    if (act === 'edit') openEditor(x.doc);
+    else openEditor(x.kind === 'd' ? copyOfDataset(x.r) : copyOfCommunity(x.doc));
+    return;
+  }
+  if (act === 'delete') {
+    if (!confirm(`Delete “${x.doc.name}”? This can’t be undone.`)) return;
+    try {
+      await P.store.ready;
+      const fs = P.store.fs;
+      await fs.deleteDoc(fs.doc(col('recipes'), x.doc.id));
+      await Promise.all((x.doc.photos || []).map(id => fs.deleteDoc(fs.doc(col('recipe_photos'), id)).catch(err => console.warn('photo not deleted', id, err))));
+      community = (community || []).filter(r => r.id !== x.doc.id);
+      closeRecipe(); renderList();
+    } catch (err) { console.error(err); P.toast($('rxDetailToast'), `Delete failed: ${err.message}`, true, 0); }
+  }
+});
+function copyOfDataset(r) {
+  return { name: r.n, servings: r.sv, timeMin: null, steps: [], equipment: [], notes: '', photos: [],
+    basedOn: { kind: 'dataset', id: r.id, n: r.n, u: r.u || '' },
+    ingredients: r.ing.map(it => it.m
+      ? { t: it.t, q: it.g, u: 'g', g: it.g, food: { ref: it.r, n: it.m, p: it.p, f: it.f, c: it.c, fb: it.fb || 0, w: it.w || null, s: it.s || null, so: false } }
+      : { t: it.t, q: null, u: 'g', g: 0, food: null }) };
+}
+function copyOfCommunity(d) {
+  const { id: _i, createdBy: _c, createdAt: _a, updatedBy: _b, updatedAt: _u, photos: _p, thumb: _t, ...rest } = d;
+  return { ...JSON.parse(JSON.stringify(rest)), photos: [], basedOn: { kind: 'community', id: d.id, n: d.name, u: '' } };
+}
+ 
+// =====================================================================
+// Editor (add or change a recipe; needs a Google sign-in)
+// =====================================================================
+const ed = { doc: null, rows: [], photos: [], removed: [], busy: false };
+const edSheet = $('recipeEditor');
+const UNITS = { g: ['g', 1], oz: ['oz', 28.3495], lb: ['lb', 453.592], kg: ['kg', 1000] };
+function unitsFor(fd) {
+  if (!fd) return [['g', 'g']];
+  if (fd.so) return [['serving', fd.s ? `serving (${fd.s})` : 'serving']];
+  const out = Object.entries(UNITS).map(([k, [l]]) => [k, l]);
+  if (fd.w) out.unshift(['portion', `× ${fd.s || 'portion'} (${fmt(fd.w)} g)`]);
+  return out;
+}
+function gramsOf(row) {
+  if (!row.food || row.food.so) return 0;
+  const q = num(row.q);
+  if (row.u === 'portion') return q * num(row.food.w);
+  return q * (UNITS[row.u] ? UNITS[row.u][1] : 1);
+}
+function newRow(row = {}) { return { t: row.t || '', q: row.q ?? '', u: row.u || 'g', g: row.g || 0, food: row.food || null, _id: Math.random().toString(36).slice(2) }; }
+function openEditor(doc) {
+  ed.doc = doc && doc.id ? doc : null;
+  const d = doc || { name: '', servings: 4, ingredients: [], steps: [], equipment: [], notes: '', photos: [] };
+  ed.base = d;
+  $('rxEdTitle').textContent = ed.doc ? 'Edit recipe' : 'Add recipe';
+  $('rxEdName').value = d.name || '';
+  $('rxEdServings').value = d.servings || '';
+  const t = num(d.timeMin);
+  $('rxEdHours').value = t >= 60 ? Math.floor(t / 60) : '';
+  $('rxEdMinutes').value = t ? t % 60 || '' : '';
+  $('rxEdNotes').value = d.notes || '';
+  ed.rows = (d.ingredients || []).map(newRow);
+  if (!ed.rows.length) ed.rows.push(newRow(), newRow(), newRow());
+  ed.steps = (d.steps || []).slice();
+  if (!ed.steps.length) ed.steps.push('');
+  ed.equipment = (d.equipment || []).map(e => ({ n: e.n || '', u: e.u || '' }));
+  ed.photos = [];
+  ed.removed = [];
+  ed.thumb = ed.doc ? d.thumb || null : null;
+  renderEditor();
+  if (ed.doc && (d.photos || []).length) loadEditorPhotos(d.photos);
+  closeRecipe(true);
+  edSheet.classList.remove('hidden');
+  document.body.classList.add('sheet-open');
+  $('rxEdToast').classList.add('hidden');
+  setTimeout(() => $('rxEdName').focus(), 50);
+}
+async function loadEditorPhotos(ids) {
+  await P.store.ready;
+  const snaps = await Promise.all(ids.map(id => P.store.fs.getDoc(P.store.fs.doc(col('recipe_photos'), id)).catch(() => null)));
+  snaps.forEach((s, i) => { if (s && s.exists() && safeImg(s.data().data)) ed.photos.push({ id: ids[i], data: s.data().data }); });
+  renderPhotos();
+}
+function closeEditor() {
+  edSheet.classList.add('hidden');
+  document.body.classList.remove('sheet-open');
+  hidePicker();
+}
+// Cancel goes back to the recipe the editor was opened from (its address is still in the URL)
+$('rxEdCancel').addEventListener('click', () => { if (!ed.busy) { closeEditor(); syncFromUrl(); } });
+ 
+function renderEditor() {
+  renderRows(); renderSteps(); renderEquipment(); renderPhotos(); renderTotals();
+}
+function renderRows() {
+  $('rxEdRows').innerHTML = ed.rows.map((row, i) => {
+    const m = rowMacros({ ...row, g: gramsOf(row) });
+    return `<div class="ed-row${row.food ? '' : ' empty-food'}" data-i="${i}">
+      <div class="ed-food">
+        <input type="text" class="ed-food-input" value="${esc(row.food ? shortName(row.food.n) : row.t)}" placeholder="Search a food, e.g. eggs" autocomplete="off" aria-label="Ingredient ${i + 1}">
+        ${row.food ? `<span class="ed-food-src">${esc(row.food.v || sourceName(row.food.ref))}${row.t ? ' · ' + esc(row.t) : ''}</span>` : row.t ? '<span class="ed-food-src warn">Not counted: pick a food to count it</span>' : ''}
+      </div>
+      <div class="ed-amt">
+        <input type="number" class="ed-q" value="${row.q === '' || row.q == null ? '' : esc(row.q)}" min="0" step="any" inputmode="decimal" placeholder="Qty" aria-label="Amount"${row.food ? '' : ' disabled'}>
+        <select class="ed-u" aria-label="Unit"${row.food ? '' : ' disabled'}>${unitsFor(row.food).map(([k, l]) => `<option value="${k}"${k === row.u ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <span class="ed-pfc">${row.food ? `P ${fmt(m.p)} · F ${fmt(m.f)} · C ${fmt(m.c)}` : ''}</span>
+        <button class="icon-x" type="button" data-del-row="${i}" aria-label="Remove ingredient">×</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+const sourceName = ref => /^usda:|^common:/.test(ref || '') ? 'USDA' : /^off:/.test(ref || '') ? 'Open Food Facts' : /^food:/.test(ref || '') ? 'App food list' : /^ff:/.test(ref || '') ? 'Restaurant' : '';
+function renderTotals() {
+  ed.rows.forEach(r => { r.g = gramsOf(r); });
+  const t = sumRows(ed.rows), sv = Math.max(1, num($('rxEdServings').value) || 1), s = split(t.p / sv, t.f / sv, t.c / sv);
+  const [z, html] = P.statusHtml(s.cp);
+  const counted = ed.rows.filter(r => r.food).length, loose = ed.rows.filter(r => !r.food && r.t.trim()).length;
+  $('rxEdTotals').className = 'ed-totals ' + (s.kcal ? z : '');
+  $('rxEdTotals').innerHTML = s.kcal
+    ? `<div class="ed-tot-line"><b>Per serving</b> <span>${Math.round(s.kcal)} kcal</span> <span>P ${fmt(t.p / sv)} g</span> <span>F ${fmt(t.f / sv)} g</span> <span>C ${fmt(t.c / sv)} g</span> <span class="pill ${z}">${Math.round(s.cp)}% carbs</span></div>
+       <div class="ed-tot-sub">Whole recipe: P ${fmt(t.p)} g · F ${fmt(t.f)} g · C ${fmt(t.c)} g · ${Math.round(t.p * 4 + t.f * 9 + t.c * 4)} kcal · ${counted} ingredient${counted === 1 ? '' : 's'} counted${loose ? `, ${loose} not counted` : ''}</div>
+       <div class="ed-tot-status">${html}</div>`
+    : '<div class="ed-tot-sub">Add ingredients with amounts to see protein, fat and carbs.</div>';
+}
+function updateRowMacros(i) {
+  const row = ed.rows[i], el = $('rxEdRows').querySelector(`.ed-row[data-i="${i}"] .ed-pfc`);
+  row.g = gramsOf(row);
+  const m = rowMacros(row);
+  if (el) el.textContent = row.food ? `P ${fmt(m.p)} · F ${fmt(m.f)} · C ${fmt(m.c)}` : '';
+  renderTotals();
+}
+$('rxEdRows').addEventListener('input', e => {
+  const rowEl = e.target.closest('.ed-row');
+  if (!rowEl) return;
+  const i = +rowEl.dataset.i, row = ed.rows[i];
+  if (e.target.classList.contains('ed-q')) { row.q = e.target.value; updateRowMacros(i); }
+  else if (e.target.classList.contains('ed-food-input')) {
+    // typing a new name lets go of the picked food (its values would no longer fit the name)
+    if (row.food) { row.food = null; row.q = ''; row.t = ''; rowEl.classList.add('empty-food'); rowEl.querySelector('.ed-q').disabled = true; rowEl.querySelector('.ed-u').disabled = true; updateRowMacros(i); const src = rowEl.querySelector('.ed-food-src'); if (src) src.remove(); }
+    row.t = e.target.value;
+    schedulePicker(i, e.target);
+  }
+});
+$('rxEdRows').addEventListener('change', e => {
+  const rowEl = e.target.closest('.ed-row');
+  if (!rowEl || !e.target.classList.contains('ed-u')) return;
+  const i = +rowEl.dataset.i, row = ed.rows[i], old = gramsOf(row);
+  row.u = e.target.value;
+  // keep the same weight when the unit changes (100 g -> 3.5 oz)
+  if (old && !row.food.so) { const per = row.u === 'portion' ? num(row.food.w) : UNITS[row.u][1]; if (per) row.q = +(old / per).toFixed(2); rowEl.querySelector('.ed-q').value = row.q; }
+  updateRowMacros(i);
+});
+$('rxEdRows').addEventListener('focusin', e => {
+  if (e.target.classList.contains('ed-food-input')) { const i = +e.target.closest('.ed-row').dataset.i; if (!ed.rows[i].food && e.target.value.trim().length >= 2) schedulePicker(i, e.target); }
+  if (e.target.classList.contains('ed-q')) setTimeout(() => { try { e.target.select(); } catch (_) {} }, 0);
+});
+$('rxEdRows').addEventListener('click', e => {
+  const del = e.target.closest('[data-del-row]');
+  if (!del) return;
+  ed.rows.splice(+del.dataset.delRow, 1);
+  if (!ed.rows.length) ed.rows.push(newRow());
+  hidePicker(); renderRows(); renderTotals();
+});
+$('rxEdAddRow').addEventListener('click', () => {
+  if (ed.rows.length >= MAX_INGREDIENTS) return;
+  ed.rows.push(newRow()); renderRows();
+  const inputs = $('rxEdRows').querySelectorAll('.ed-food-input'); inputs[inputs.length - 1].focus();
+});
+$('rxEdServings').addEventListener('input', renderTotals);
+ 
+// ---------- food picker (search the app's foods while typing an ingredient) ----------
+const picker = $('rxPicker');
+let pick = { i: -1, timer: null, seq: 0, items: [] };
+function schedulePicker(i, input) {
+  clearTimeout(pick.timer);
+  pick.i = i;
+  const q = input.value.trim();
+  if (q.length < 2) { hidePicker(); return; }
+  pick.timer = setTimeout(() => runPicker(i, input, q), 250);
+}
+function hidePicker() { picker.classList.add('hidden'); pick.i = -1; }
+function placePicker(input) {
+  const host = input.closest('.ed-food');
+  host.appendChild(picker);
+  picker.classList.remove('hidden');
+}
+async function runPicker(i, input, q) {
+  const seq = ++pick.seq;
+  placePicker(input);
+  picker.innerHTML = '<div class="pk-note">Searching…</div>';
+  let items = [];
+  try { items = await findFoods(q); } catch (err) { if (seq === pick.seq) picker.innerHTML = `<div class="pk-note err">Search failed: ${esc(err.message)}</div>`; return; }
+  if (seq !== pick.seq || pick.i !== i) return;
+  pick.items = items;
+  picker.innerHTML = items.map((fd, k) => {
+    const per = fd.so ? 'per serving' : 'per 100 g';
+    return `<button type="button" class="pk-item" data-k="${k}"><span class="pk-name">${esc(shortName(fd.n))}</span>
+      <span class="pk-sub">${esc(fd.v || sourceName(fd.ref))} · P ${fmt(fd.p)} · F ${fmt(fd.f)} · C ${fmt(fd.c)} g ${per}</span></button>`;
+  }).join('') + `<button type="button" class="pk-item pk-loose" data-k="-1"><span class="pk-name">Keep “${esc(q)}” without nutrition</span><span class="pk-sub">e.g. “salt to taste”; it is listed but not counted</span></button>`;
+}
+// stop the input losing focus before the tap on a result counts (iPhone)
+picker.addEventListener('mousedown', e => e.preventDefault());
+picker.addEventListener('click', e => {
+  const b = e.target.closest('.pk-item');
+  if (!b || pick.i < 0) return;
+  const i = pick.i, row = ed.rows[i], k = +b.dataset.k;
+  if (k >= 0) {
+    const fd = pick.items[k];
+    row.food = fd;
+    row.u = fd.so ? 'serving' : fd.w ? 'portion' : 'g';
+    row.q = fd.so || fd.w ? 1 : 100;
+    row.t = '';
+  }
+  hidePicker(); renderRows(); renderTotals();
+  const rowEl = $('rxEdRows').querySelector(`.ed-row[data-i="${i}"]`);
+  if (rowEl && row.food) rowEl.querySelector('.ed-q').focus();
+});
+document.addEventListener('click', e => { if (!picker.classList.contains('hidden') && !e.target.closest('.ed-food')) hidePicker(); });
+ 
+// foods: the app's own list (Firebase), then USDA, Open Food Facts and restaurant menus (Cloudflare, or foods.js)
+async function findFoods(q) {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  const hit = s => { const n = norm(s); return words.every(w => n.includes(w)); };
+  const out = [], seen = new Set();
+  const add = fd => { const key = norm(fd.n) + '|' + norm(fd.v); if (!seen.has(key)) { seen.add(key); out.push(fd); } };
+  try { await P.ensureFoodsLoaded(); } catch (err) { console.warn(err); }
+  for (const d of P.baseFoods()) {
+    if (!hit(d.name + ' ' + (d.vendor || ''))) continue;
+    add({ ref: d.id ? 'food:' + d.id : 'common:' + d.name, n: d.name, v: d.vendor || '', p: d.p, f: d.f, c: d.c, fb: d.fbr || 0,
+      w: d.pwKnown ? d.pw : null, s: d.pwKnown ? d.portion : null, so: !!d.servingOnly });
+  }
+  if (P.foodApi.on) {
+    const rows = await P.foodApi.search(q);
+    for (const r of rows) {
+      if (r.t === 'u') add({ ref: 'usda:' + r.id, n: r.n, v: P.brandInName(r.n) || '', p: r.p, f: r.f, c: r.c, fb: r.fb || 0, w: r.w || null, s: r.w ? r.s : null, so: false });
+      else if (r.t === 'o') add({ ref: 'off:' + r.id, n: r.n, v: r.b || '', p: r.p, f: r.f, c: r.c, fb: r.fb || 0, w: r.w || null, s: r.w ? 'serving' : null, so: false });
+      else if (r.t === 'f') {
+        const w = +r.w > 0 ? +r.w : null, k = w ? 100 / w : 1;
+        add({ ref: `ff:${r.r}:${r.n}`, n: r.n, v: r.rn || '', p: num(r.p) * k, f: num(r.f) * k, c: num(r.c) * k, fb: Math.min(num(r.fb), num(r.c)) * k,
+          w, s: r.s || 'serving', so: !w });
+      }
+    }
+  } else {
+    for (const d of await P.ensureUSDA()) {
+      if (!hit(d.name)) continue;
+      add({ ref: 'usda:' + d.usdaId, n: d.name, v: '', p: d.p, f: d.f, c: d.c, fb: d.fbr || 0, w: d.pwKnown ? d.pw : null, s: d.pwKnown ? d.portion : null, so: false });
+      if (out.length > 200) break;
+    }
+  }
+  // best first: the searched words as whole words near the start of the name ("Fish, salmon, ..." for "salmon", not
+  // "Salmonberries"), the app's own list, plain raw foods; brands, packaged and restaurant foods later; shorter names first
+  const score = fd => {
+    const n = norm(fd.n), segs = n.split(','), lead = segs.slice(0, 2).join(' ').split(/[^a-z0-9]+/), all = n.split(/[^a-z0-9]+/);
+    let s = 0;
+    for (const w of words) s += lead.includes(w) || lead.includes(w + 's') ? 12 : all.includes(w) || all.includes(w + 's') ? 6 : 0;
+    if (all[0] === words[0] || all[0] === words[0] + 's') s += 4;
+    if (fd.ref.startsWith('food:') || fd.ref.startsWith('common:')) s += 5;
+    if (/\braw\b/.test(n)) s += 2;
+    if (/[A-Z]{3,}/.test(fd.n.replace(/^[^,]*,/, ''))) s -= 4;
+    if (fd.ref.startsWith('off:')) s -= 3;
+    if (fd.ref.startsWith('ff:')) s -= 5;
+    return s - n.length / 40;
+  };
+  return out.sort((a, b) => score(b) - score(a)).slice(0, 25);
+}
+ 
+// ---------- steps, equipment ----------
+function renderSteps() {
+  $('rxEdSteps').innerHTML = ed.steps.map((s, i) => `<div class="ed-step"><span class="ed-step-n">${i + 1}</span>
+    <textarea rows="2" data-step="${i}" placeholder="${i ? 'Next step' : 'First step, e.g. Heat the oven to 200 °C (400 °F).'}" aria-label="Step ${i + 1}">${esc(s)}</textarea>
+    <button class="icon-x" type="button" data-del-step="${i}" aria-label="Remove step">×</button></div>`).join('');
+}
+$('rxEdSteps').addEventListener('input', e => { if (e.target.dataset.step != null) ed.steps[+e.target.dataset.step] = e.target.value; });
+$('rxEdSteps').addEventListener('click', e => {
+  const b = e.target.closest('[data-del-step]'); if (!b) return;
+  ed.steps.splice(+b.dataset.delStep, 1); if (!ed.steps.length) ed.steps.push(''); renderSteps();
+});
+$('rxEdAddStep').addEventListener('click', () => {
+  if (ed.steps.length >= MAX_STEPS) return;
+  ed.steps.push(''); renderSteps(); const t = $('rxEdSteps').querySelectorAll('textarea'); t[t.length - 1].focus();
+});
+function renderEquipment() {
+  $('rxEdEquip').innerHTML = ed.equipment.map((e, i) => `<div class="ed-eq">
+    <input type="text" data-eq="${i}" data-k="n" value="${esc(e.n)}" placeholder="e.g. Cast-iron skillet" aria-label="Equipment ${i + 1}">
+    <input type="url" data-eq="${i}" data-k="u" value="${esc(e.u)}" placeholder="Link (optional)" inputmode="url" aria-label="Link for equipment ${i + 1}">
+    <button class="icon-x" type="button" data-del-eq="${i}" aria-label="Remove equipment">×</button></div>`).join('');
+}
+$('rxEdEquip').addEventListener('input', e => { const i = e.target.dataset.eq; if (i != null) ed.equipment[+i][e.target.dataset.k] = e.target.value; });
+$('rxEdEquip').addEventListener('click', e => { const b = e.target.closest('[data-del-eq]'); if (!b) return; ed.equipment.splice(+b.dataset.delEq, 1); renderEquipment(); });
+$('rxEdAddEquip').addEventListener('click', () => {
+  if (ed.equipment.length >= MAX_EQUIPMENT) return;
+  ed.equipment.push({ n: '', u: '' }); renderEquipment(); const t = $('rxEdEquip').querySelectorAll('input[data-k="n"]'); t[t.length - 1].focus();
+});
+ 
+// ---------- photos: shrunk in the browser and kept in Firestore (one document per photo, under 1 MB) ----------
+function renderPhotos() {
+  $('rxEdPhotos').innerHTML = ed.photos.map((ph, i) => `<span class="ed-photo"><img src="${esc(ph.data)}" alt=""><button class="icon-x" type="button" data-del-photo="${i}" aria-label="Remove photo">×</button></span>`).join('');
+  $('rxEdPhotoBtn').classList.toggle('hidden', ed.photos.length >= MAX_PHOTOS);
+}
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`${file.name || 'This file'} is not a picture this browser can read (HEIC photos: choose “Most Compatible” in the iPhone camera settings, or take a screenshot).`)); };
+    img.src = url;
+  });
+}
+function shrink(img, max, limit) {
+  const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * scale)); c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  for (let q = 0.82; q >= 0.4; q -= 0.08) { const d = c.toDataURL('image/jpeg', q); if (d.length <= limit) return d; }
+  return null;
+}
+$('rxEdPhotoInput').addEventListener('change', async e => {
+  const files = [...e.target.files].slice(0, MAX_PHOTOS - ed.photos.length);
+  e.target.value = '';
+  for (const f of files) {
+    try {
+      const img = await loadImage(f);
+      const data = shrink(img, 1280, 850000) || shrink(img, 900, 850000);
+      if (!data) throw new Error('This photo is too large even after shrinking it.');
+      ed.photos.push({ data, img });
+    } catch (err) { P.toast($('rxEdToast'), err.message, true, 8000); }
+  }
+  renderPhotos();
+});
+$('rxEdPhotos').addEventListener('click', e => {
+  const b = e.target.closest('[data-del-photo]'); if (!b) return;
+  const [ph] = ed.photos.splice(+b.dataset.delPhoto, 1);
+  if (ph && ph.id) ed.removed.push(ph.id);
+  renderPhotos();
+});
+async function thumbOf(ph) {
+  const img = ph.img || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = ph.data; });
+  return shrink(img, 360, 38000) || shrink(img, 220, 38000);
+}
+ 
+// ---------- save ----------
+$('rxEdSave').addEventListener('click', async () => {
+  if (ed.busy) return;
+  const toastEl = $('rxEdToast');
+  const name = $('rxEdName').value.trim(), servings = num($('rxEdServings').value);
+  if (!name) { P.toast(toastEl, 'Give the recipe a name.', true); $('rxEdName').focus(); return; }
+  if (!(servings > 0)) { P.toast(toastEl, 'Enter how many servings the recipe makes.', true); $('rxEdServings').focus(); return; }
+  const rows = ed.rows.filter(r => r.food || r.t.trim());
+  if (!rows.some(r => r.food)) { P.toast(toastEl, 'Pick at least one ingredient from the food list, so protein, fat and carbs can be counted.', true); return; }
+  if (rows.some(r => r.food && !(num(r.q) > 0))) { P.toast(toastEl, 'Some ingredients have no amount.', true); return; }
+  for (const e of ed.equipment) if (e.u.trim() && !safeUrl(e.u)) { P.toast(toastEl, `“${e.u}” is not a web link (it should start with https://).`, true); return; }
+  let user;
+  try { user = await P.requireUser(); } catch (err) { P.toast(toastEl, err.message, true, 0); return; }
+  if (!user) return;
+  ed.busy = true; $('rxEdSave').disabled = true; $('rxEdSave').textContent = 'Saving…';
+  try {
+    await P.store.ready;
+    const fs = P.store.fs, by = { uid: user.uid, name: P.userName(user) };
+    const ref = ed.doc ? fs.doc(col('recipes'), ed.doc.id) : fs.doc(col('recipes'));
+    for (const ph of ed.photos) {
+      if (ph.id) continue;
+      const pr = await fs.addDoc(col('recipe_photos'), { data: ph.data, recipe: ref.id, createdBy: by, createdAt: fs.serverTimestamp() });
+      ph.id = pr.id;
+    }
+    const ingredients = rows.map(r => {
+      const g = gramsOf(r);
+      const o = { q: r.food ? num(r.q) : null, u: r.food ? r.u : 'g', g: r1(g) };
+      if (r.t.trim()) o.t = r.t.trim().slice(0, 300);
+      if (r.food) { const fd = r.food; o.food = { ref: String(fd.ref || ''), n: String(fd.n), v: String(fd.v || ''), p: +num(fd.p).toFixed(3), f: +num(fd.f).toFixed(3), c: +num(fd.c).toFixed(3), fb: +num(fd.fb).toFixed(3), w: fd.w ? +num(fd.w) : null, s: fd.s || null, so: !!fd.so }; }
+      else o.food = null;
+      return o;
+    });
+    const t = sumRows(ingredients), sv = servings;
+    const minutes = Math.round(num($('rxEdHours').value) * 60 + num($('rxEdMinutes').value));
+    const data = {
+      name: name.slice(0, 200), servings: sv, timeMin: minutes > 0 ? minutes : null,
+      ingredients, steps: ed.steps.map(s => s.trim()).filter(Boolean).map(s => s.slice(0, 3000)),
+      equipment: ed.equipment.filter(e => e.n.trim() || e.u.trim()).map(e => ({ n: e.n.trim().slice(0, 200), u: safeUrl(e.u) })),
+      notes: $('rxEdNotes').value.trim().slice(0, 5000),
+      photos: ed.photos.map(p => p.id),
+      thumb: ed.photos.length ? await thumbOf(ed.photos[0]) : null,
+      totals: { p: r1(t.p), f: r1(t.f), c: r1(t.c), fb: r1(t.fb), k: Math.round(t.p * 4 + t.f * 9 + t.c * 4) },
+      perServing: { p: r1(t.p / sv), f: r1(t.f / sv), c: r1(t.c / sv), fb: r1(t.fb / sv) },
+      ...(ed.base.basedOn ? { basedOn: ed.base.basedOn } : {}),
+    };
+    if (ed.doc) await fs.updateDoc(ref, { ...data, updatedBy: by, updatedAt: fs.serverTimestamp() });
+    else await fs.setDoc(ref, { ...data, createdBy: by, createdAt: fs.serverTimestamp() });
+    for (const id of ed.removed) await fs.deleteDoc(fs.doc(col('recipe_photos'), id)).catch(err => console.warn('photo not deleted', id, err));
+    await loadCommunity(true).catch(() => {});
+    ed.busy = false;
+    closeEditor();
+    renderList();
+    openRecipe('c-' + ref.id, true);
+  } catch (err) {
+    console.error(err);
+    P.toast(toastEl, `Save failed: ${err.message}${/permission/i.test(err.message) ? ' (the Firestore rules may need updating: see firestore.rules)' : ''}`, true, 0);
+  } finally {
+    ed.busy = false; $('rxEdSave').disabled = false; $('rxEdSave').textContent = 'Save';
+  }
+});
+ 
+$('rxAdd').addEventListener('click', async () => {
+  try { if (!await P.requireUser()) return; } catch (err) { alert(err.message); return; }
+  openEditor(null);
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!picker.classList.contains('hidden')) { hidePicker(); return; }
+  if (!edSheet.classList.contains('hidden')) { if (!ed.busy && confirm('Close without saving?')) closeEditor(); return; }
+  if (!sheet.classList.contains('hidden')) closeRecipe();
+});
+ 
+// =====================================================================
+// Hooks called by foods_config.js
+// =====================================================================
+let listShown = false;
+function syncFromUrl() {
+  const m = decodeURIComponent(location.hash.slice(1)).match(/^recipes?\/(.+)$/i);
+  if (m) { if (!current || current.key !== m[1]) { pushedDetail = false; openRecipe(m[1], false); } }
+  else if (!sheet.classList.contains('hidden')) closeRecipe(true);
+}
+window.PFC_RECIPES = {
+  onTab(name) {
+    if (name !== 'recipes') { if (!sheet.classList.contains('hidden')) closeRecipe(true); return; }
+    if (!listShown) { listShown = true; renderList(); }
+    syncFromUrl();
+  },
+  onGuideline() { if (listShown) renderList(); if (current) renderDetail(); if (!edSheet.classList.contains('hidden')) renderTotals(); },
+  onAccount() { if (current) renderDetail(); $('rxAdd').textContent = P.store.user ? 'Add recipe' : 'Sign in to add a recipe'; },
+};
+window.PFC_RECIPES.onAccount();
+// foods_config.js opened the first tab before this file ran
+if (!$('tab-recipes').classList.contains('hidden')) window.PFC_RECIPES.onTab('recipes');
+})();
+ 

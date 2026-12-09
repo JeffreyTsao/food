@@ -461,6 +461,154 @@ input[type=number] { -moz-appearance: textfield; }
   .result-chart .donut { margin: 0 auto; }
   .result-actions > * { flex: 1 1 auto; }
 }
+/* ---------- Recipes tab ---------- */
+body.sheet-open { overflow: hidden; }
+.rx-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.rx-filter { flex: 1 1 280px; position: relative; display: flex; align-items: center; }
+.rx-filter svg.i { position: absolute; left: 11px; width: 18px; height: 18px; color: var(--muted); pointer-events: none; }
+.rx-filter input { flex: 1; padding-left: 36px; padding-right: 34px; background: var(--card); box-shadow: var(--shadow); }
+.rx-filter button { position: absolute; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--fill-strong); color: var(--ink-2); cursor: pointer; font-size: 15px; line-height: 1; padding: 0; }
+.rx-chips { align-items: center; }
+.chip { font: 600 13.5px var(--font); padding: 8px 13px; min-height: 36px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rx-section { margin-top: 22px; }
+.rx-h { font: 700 20px var(--font-display); margin: 0 2px 10px; }
+.rx-note { color: var(--muted); font-size: 14px; margin: 6px 2px 12px; }
+.rx-note.err { color: var(--bad); }
+.rx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.rx-card { display: flex; flex-direction: column; text-align: left; padding: 0; border: 0; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; font: inherit; color: inherit; transition: transform .1s; }
+.rx-card:active { transform: scale(0.985); }
+.rx-card:focus-visible { outline: 3px solid var(--accent-tint); }
+.rx-img { position: relative; display: block; aspect-ratio: 16 / 10; background: var(--fill); overflow: hidden; }
+.rx-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.rx-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 34px; opacity: .35; }
+.rx-body { display: flex; flex-direction: column; gap: 4px; padding: 11px 13px 13px; }
+.rx-name { font-weight: 650; font-size: 15.5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rx-src { font-size: 12.5px; color: var(--muted); }
+.rx-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.rx-kcal { font-size: 13px; color: var(--ink-2); }
+.rx-macros { font-size: 12.5px; color: var(--ink-2); }
+.rx-macros small { color: var(--muted); font-size: 11.5px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 100px; }
+.pill.good { background: var(--accent-tint); color: var(--accent-press); }
+.pill.warn { background: var(--warn-tint); color: var(--warn); }
+.pill.bad { background: var(--bad-tint); color: var(--bad); }
+.rx-ver { font-size: 12px; font-weight: 600; }
+.rx-ver.ok { color: var(--accent-press); }
+.rx-ver.check { color: var(--warn); }
+.rx-ver.partial, .rx-ver.mine { color: var(--muted); }
+.rx-more { margin: 14px auto 0; display: flex; }
+.rx-sheet { max-width: 720px; }
+.rx-sheet .sheet-head { position: sticky; top: -18px; z-index: 3; background: var(--card); margin: -18px -18px 10px; padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
+.rx-sheet .sheet-head h2 { flex: 1; min-width: 0; font-size: 18px; line-height: 1.25; }
+.rx-hero { width: 100%; max-height: 340px; object-fit: cover; border-radius: 14px; display: block; background: var(--fill); }
+.rx-gallery { display: grid; gap: 6px; }
+.rx-gallery.many { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.rx-gallery img { width: 100%; border-radius: 12px; display: block; max-height: 360px; object-fit: cover; }
+.rx-meta { color: var(--ink-2); font-size: 14px; margin: 10px 2px 6px; }
+.rx-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.rx-tags span { font-size: 12px; padding: 2px 9px; border-radius: 100px; background: var(--fill); color: var(--ink-2); text-transform: capitalize; }
+.rx-macro-card { display: flex; align-items: center; gap: 18px; padding: 10px 4px 0; }
+.rx-sheet .status-bar { margin: 12px 0 6px; }
+.rx-verify { margin: 14px 0 6px; padding: 12px 14px; border-radius: 14px; background: var(--fill); }
+.rx-verify.ok { background: var(--accent-tint); }
+.rx-verify.check { background: var(--warn-tint); }
+.rx-verify h3 { margin: 0 0 4px; font-size: 15px; }
+.rx-verify .rx-ver { font-size: 15px; }
+.rx-verify p { margin: 4px 0; font-size: 13.5px; }
+.rx-vt { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 13.5px; }
+.rx-vt th, .rx-vt td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.rx-vt th:first-child { text-align: left; }
+.rx-vt thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.rx-vt tr.off td { color: var(--bad); font-weight: 650; }
+.rx-small { font-size: 12px; color: var(--muted); margin: 4px 2px; }
+.rx-h3 { font: 650 16px var(--font-display); margin: 18px 2px 6px; }
+.rx-ing { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rx-ing td { padding: 7px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rx-ing td.num { text-align: right; white-space: nowrap; color: var(--ink-2); font-size: 13px; }
+.rx-ing .rx-pfc { font-size: 12px; color: var(--muted); }
+.rx-match { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.rx-ing tr.nomatch .rx-match { color: var(--warn); }
+.rx-steps { padding-left: 22px; margin: 4px 0; }
+.rx-steps li { margin: 0 0 8px; line-height: 1.45; }
+.rx-equip { padding-left: 20px; margin: 4px 0; }
+.rx-notes { white-space: pre-wrap; margin: 4px 2px; }
+.rx-credit { font-size: 12px; color: var(--muted); margin: 14px 2px 4px; }
+.rx-actions { margin-top: 14px; }
+.btn.danger { color: var(--bad); }
+/* editor */
+.rx-editor input[type="text"], .rx-editor input[type="number"], .rx-editor input[type="url"], .rx-editor textarea, .rx-editor select { width: 100%; }
+.rx-editor input[type="url"], .rx-editor textarea {
+  font: 500 15px var(--font); color: var(--ink); padding: 9px 12px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: var(--fill); outline: none; min-height: 38px; -webkit-appearance: none; appearance: none; }
+.rx-editor textarea { resize: vertical; line-height: 1.4; }
+.rx-editor input[type="url"]:focus, .rx-editor textarea:focus { background: #fff; border-color: var(--accent); }
+.ed-label { display: block; font-size: 13px; font-weight: 650; color: var(--ink-2); margin: 16px 2px 6px; }
+.ed-hint { font-weight: 400; color: var(--muted); }
+.ed-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; }
+.ed-time { display: flex; align-items: center; gap: 6px; }
+.ed-time input { width: 70px !important; }
+.ed-time span { color: var(--muted); font-size: 14px; }
+.ed-photos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ed-photos > span { display: contents; }
+.ed-photo { position: relative; width: 84px; height: 84px; }
+.ed-photo img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; }
+.ed-photo .icon-x { position: absolute; top: -6px; right: -6px; background: var(--ink); color: #fff; }
+.ed-photo-add { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 84px; height: 84px; border-radius: 12px; border: 1.5px dashed var(--line); color: var(--accent); font-weight: 600; font-size: 13px; cursor: pointer; }
+.icon-x { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--fill-strong); color: var(--ink-2); font-size: 17px; line-height: 1; cursor: pointer; padding: 0; }
+.ed-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.ed-food { position: relative; }
+.ed-food-src { display: block; font-size: 11.5px; color: var(--muted); margin: 3px 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-food-src.warn { color: var(--warn); }
+.ed-row.empty-food .ed-food-input:not(:placeholder-shown) { border-color: rgba(255, 159, 10, 0.5); }
+.ed-amt { display: grid; grid-template-columns: 76px minmax(0, 1fr) 28px; gap: 6px; align-items: center; }
+.ed-amt .ed-pfc { grid-column: 1 / 3; grid-row: 2; font-size: 12px; color: var(--muted); padding-left: 4px; }
+.ed-amt .icon-x { grid-column: 3; grid-row: 1; }
+.ed-add { margin-top: 8px; }
+.ed-totals { position: sticky; bottom: -16px; z-index: 2; margin: 12px -18px 0; padding: 10px 18px; background: rgba(255,255,255,0.96); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.ed-totals.good { box-shadow: inset 4px 0 0 var(--accent); }
+.ed-totals.warn { box-shadow: inset 4px 0 0 #ff9f0a; }
+.ed-totals.bad { box-shadow: inset 4px 0 0 var(--bad); }
+.ed-tot-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 14.5px; }
+.ed-tot-sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.ed-tot-status { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; }
+.ed-step { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.ed-step-n { flex: none; width: 24px; height: 24px; margin-top: 8px; border-radius: 50%; background: var(--accent-tint); color: var(--accent-press); font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ed-step .icon-x, .ed-eq .icon-x { margin-top: 5px; }
+.ed-eq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; gap: 6px; margin-bottom: 8px; align-items: start; }
+.picker { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin-top: 4px; max-height: 300px; overflow: auto; background: var(--card); border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.22); border: 1px solid var(--line); }
+.ed-food .picker { min-width: min(420px, 86vw); }
+.pk-item { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; cursor: pointer; color: var(--ink); }
+.pk-item:hover, .pk-item:focus-visible { background: var(--fill); }
+.pk-name { display: block; font-size: 14.5px; font-weight: 550; }
+.pk-sub { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.pk-loose .pk-name { color: var(--ink-2); font-weight: 500; }
+.pk-note { padding: 10px 12px; color: var(--muted); font-size: 13px; }
+.pk-note.err { color: var(--bad); }
+@media (max-width: 600px) {
+  .rx-toolbar { flex-direction: column; align-items: stretch; }
+  .rx-filter { flex: none; }
+  .ed-totals { padding: 8px 14px; margin: 10px -18px 0; }
+  .ed-tot-line { font-size: 13.5px; gap: 2px 9px; }
+  .ed-tot-sub { font-size: 11.5px; }
+  .ed-tot-status { display: none; }
+  .rx-chips { flex-wrap: wrap; }
+  .rx-chips .btn.primary { margin-left: auto; }
+  .rx-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .rx-body { padding: 9px 10px 11px; }
+  .rx-name { font-size: 14.5px; }
+  .rx-macros { font-size: 11.5px; }
+  .rx-sheet { max-height: 94vh; }
+  .rx-macro-card { gap: 12px; }
+  .ed-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ed-amt { grid-template-columns: 90px minmax(0, 1fr) 28px; }
+  .ed-eq { grid-template-columns: minmax(0, 1fr) 28px; }
+  .ed-eq input[data-k="u"] { grid-column: 1; grid-row: 2; }
+  .ed-eq .icon-x { grid-row: 1; grid-column: 2; }
+  .rx-editor input[type="url"], .rx-editor textarea { font-size: 16px; min-height: 44px; }
+  .ed-grid { grid-template-columns: 1fr 1.6fr; }
+  .tab { font-size: 10px; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .mini-gear { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 26px; height: 26px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
 .mini-gear:hover { background: var(--fill); color: var(--accent); }
@@ -492,6 +640,9 @@ input[type=number] { -moz-appearance: textfield; }
         <button class="tab" role="tab" id="tabbtn-scan" aria-controls="tab-scan" aria-selected="false">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>
           <span>Scan</span></button>
+        <button class="tab" role="tab" id="tabbtn-recipes" aria-controls="tab-recipes" aria-selected="false">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5v7a2.5 2.5 0 0 0 5 0v-7M7.5 3.5v17M16.5 20.5V3.5c-2.2 0-3.5 2.6-3.5 6.5 0 2 1 3 3.5 3"/></svg>
+          <span>Recipes</span></button>
       </nav>
       <button class="gear-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -645,8 +796,81 @@ input[type=number] { -moz-appearance: textfield; }
     </div>
   </section>
 
+  <!-- ===================== RECIPES ===================== -->
+  <section id="tab-recipes" class="tab-panel hidden" role="tabpanel">
+    <div class="rx-toolbar">
+      <div class="filter rx-filter">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+        <input type="text" id="rxSearch" placeholder="Search recipes, e.g. salmon, salad" autocomplete="off" enterkeyhint="search" aria-label="Search recipes">
+        <button id="rxSearchClear" type="button" aria-label="Clear search">×</button>
+      </div>
+      <div class="btn-row rx-chips">
+        <button class="chip" id="rxOnlyGood" type="button" aria-pressed="false">Within carb guideline</button>
+        <button class="chip" id="rxOnlyOk" type="button" aria-pressed="false">Ingredients add up</button>
+        <button class="btn primary" id="rxAdd" type="button">Add recipe</button>
+      </div>
+    </div>
+    <div id="rxList"><p class="rx-note">Loading recipes…</p></div>
+  </section>
+
 </div>
 <div id="tooltip"></div>
+
+<!-- ===================== RECIPE (details) ===================== -->
+<div class="sheet-backdrop hidden" id="recipeSheet" role="dialog" aria-modal="true" aria-labelledby="rxDetailTitle">
+  <div class="sheet rx-sheet">
+    <div class="sheet-head">
+      <h2 id="rxDetailTitle">Recipe</h2>
+      <button class="btn" id="rxDetailClose" type="button">Close</button>
+    </div>
+    <div id="rxDetail"></div>
+  </div>
+</div>
+
+<!-- ===================== RECIPE (add / edit) ===================== -->
+<div class="sheet-backdrop hidden" id="recipeEditor" role="dialog" aria-modal="true" aria-labelledby="rxEdTitle">
+  <div class="sheet rx-sheet rx-editor">
+    <div class="sheet-head">
+      <button class="btn" id="rxEdCancel" type="button">Cancel</button>
+      <h2 id="rxEdTitle">Add recipe</h2>
+      <button class="btn primary" id="rxEdSave" type="button">Save</button>
+    </div>
+    <label class="ed-label" for="rxEdName">Name</label>
+    <input type="text" id="rxEdName" maxlength="200" placeholder="e.g. Garlic butter salmon" autocomplete="off">
+    <div class="ed-grid">
+      <div><label class="ed-label" for="rxEdServings">Servings</label>
+        <input type="number" id="rxEdServings" min="1" step="any" inputmode="decimal" placeholder="4"></div>
+      <div><label class="ed-label" for="rxEdHours">Total time</label>
+        <div class="ed-time"><input type="number" id="rxEdHours" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Hours"><span>h</span>
+          <input type="number" id="rxEdMinutes" min="0" max="59" step="1" inputmode="numeric" placeholder="0" aria-label="Minutes"><span>min</span></div></div>
+    </div>
+
+    <p class="ed-label">Photos</p>
+    <div class="ed-photos"><span id="rxEdPhotos"></span>
+      <label class="ed-photo-add" id="rxEdPhotoBtn" for="rxEdPhotoInput" role="button" aria-label="Add photos">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m21 15.5-5-5-8.5 9"/></svg>Add</label>
+      <input type="file" id="rxEdPhotoInput" accept="image/*" multiple class="hidden"></div>
+
+    <p class="ed-label">Ingredients <span class="ed-hint">Type a food, pick it from the list, then enter the amount. Protein, fat and carbs add up as you go.</span></p>
+    <div id="rxEdRows"></div>
+    <button class="btn ed-add" id="rxEdAddRow" type="button">+ Ingredient</button>
+    <div class="ed-totals" id="rxEdTotals" aria-live="polite"></div>
+
+    <p class="ed-label">Instructions</p>
+    <div id="rxEdSteps"></div>
+    <button class="btn ed-add" id="rxEdAddStep" type="button">+ Step</button>
+
+    <p class="ed-label">Equipment <span class="ed-hint">optional, with a link if you like</span></p>
+    <div id="rxEdEquip"></div>
+    <button class="btn ed-add" id="rxEdAddEquip" type="button">+ Equipment</button>
+
+    <label class="ed-label" for="rxEdNotes">Notes <span class="ed-hint">optional</span></label>
+    <textarea id="rxEdNotes" rows="3" maxlength="5000" placeholder="Tips, swaps, where the recipe came from…"></textarea>
+    <div class="toast hidden" id="rxEdToast"></div>
+    <p class="sheet-note">Recipes are visible to everyone and show your name. Only you (and the admin) can change or delete yours.</p>
+  </div>
+  <div class="picker hidden" id="rxPicker" role="listbox"></div>
+</div>
 
 <!-- ===================== CATEGORY CHANGE (admin) ===================== -->
 <div class="sheet-backdrop hidden" id="recatSheet" role="dialog" aria-modal="true" aria-labelledby="recatTitle">
@@ -688,11 +912,15 @@ input[type=number] { -moz-appearance: textfield; }
         (SR Legacy); its food groups were sorted into this app’s categories automatically.</li>
       <li>Restaurant menus from <a href="https://fastfoodnutrition.org" target="_blank" rel="noopener">fastfoodnutrition.org</a>.
         Brand names and trademarks belong to their owners.</li>
+      <li>Recipes from the <a href="https://huggingface.co/datasets/datahiveai/recipes-with-nutrition" target="_blank" rel="noopener">recipes-with-nutrition</a>
+        dataset on Hugging Face (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, non-commercial use).
+        Each recipe links to its original page; photos and recipes belong to their owners.</li>
     </ul>
   </div>
 </div>
 
 <script src="https://d3js.org/d3.v7.min.js"></script>
 <script src="foods_config.js" defer></script>
+<script src="recipes.js" defer></script>
 </body>
 </html>

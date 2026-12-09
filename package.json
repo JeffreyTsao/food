@@ -1,0 +1,20 @@
+{
+  "name": "pfc-food-updater",
+  "private": true,
+  "description": "Refreshes the PFC app's food data (USDA, Open Food Facts, fastfoodnutrition.org) into foods.js and uploads it to Cloudflare.",
+  "scripts": {
+    "pull": "node update-from-github.mjs",
+    "quarterly": "node update-foods.mjs --all --max-age 365 --cloudflare",
+    "publish": "node update-foods.mjs --no-fastfood --cloudflare",
+    "update": "node update-foods.mjs",
+    "update:usda": "node update-foods.mjs --usda --no-fastfood",
+    "update:off": "node update-foods.mjs --off --no-fastfood",
+    "update:firebase": "node update-foods.mjs --firebase foods_config.js"
+  },
+  "dependencies": {
+    "firebase": "^10.14.1"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
