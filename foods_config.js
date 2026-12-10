@@ -37,8 +37,9 @@ const FOOD_API_URL = "https://pfc-foods.qxzvry.workers.dev";
 // paste it here AND in firestore.rules (isAdmin). Everyone else can only change the foods they added themselves.
 const ADMIN_UIDS = ['cT7yAN2LlwgRVdmx53zofh3wq3d2'];
  
-const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
+const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables', 'Unclassified'];
 const CATEGORY_COLORS = {
+  'Unclassified': ['#c7c7cc', '#000'],
   'Beverages': ['#4c8df6', '#fff'], 'Carbs and flours': ['#d9b26a', '#000'], 'Condiments': ['#8e8e93', '#fff'],
   'Dairy food and eggs': ['#a9bccb', '#000'], 'Fruits': ['#ff9f0a', '#fff'], 'Meats': ['#e5484d', '#fff'],
   'Nuts and beans': ['#a2673f', '#fff'], 'Oils and butters': ['#f5cc2a', '#000'], 'Seafood': ['#f28b82', '#000'],
@@ -150,6 +151,58 @@ store.ready.then(
   () => { $('conn').className = 'conn ok'; $('connText').textContent = `Firebase · ${COLLECTION_NAME}`; },
   err => { $('conn').className = 'conn err'; $('connText').textContent = `Firebase unavailable: ${err.message}`; console.error(err); }
 );
+// ---------- Alcohol warning (Jeff: alcohol is contraindicated in citrin deficiency) ----------
+// No food list here has an alcohol amount the app keeps (USDA's "Alcohol, ethyl" and Open Food Facts' % vol aren't imported),
+// so foods are recognised by name, and scanned products also by Open Food Facts' alcohol value and category.
+const ALC_RE = /\b(alcohol|alcoholic|wines?|beers?|ale|lager|stout|porter|hard cider|sake|mirin|shaoxing|sherry|port wine|marsala|madeira|vermouth|champagne|prosecco|cava|rum|vodka|gin|tequila|mezcal|whiske?y|bourbon|scotch|brandy|cognac|armagnac|calvados|kirsch|grappa|liqueurs?|schnapps|absinthe|amaretto|kahlua|baileys|cointreau|grand marnier|triple sec|campari|aperol|limoncello|frangelico|chambord|ouzo|sambuca|pernod|chartreuse|creme de (cacao|menthe|cassis|violette|banane)|cachaca|pisco|drambuie|soju|shochu|curacao|midori|malibu rum|jagermeister|galliano|tia maria|irish cream|st[- ]germain|guinness|merlot|chardonnay|cabernet|pinot|riesling|sauvignon|shiraz|zinfandel|margaritas?|mojitos?|martinis?|daiquiris?|sangria|mimosas?|spiked|cordials?|bitters|\d+ proof)\b/;
+// never alcohol: vinegar, soft drinks, mixes, foods only named after a drink
+const ALC_NOT = /vinegar|root beer|ginger beer|ginger ale|birch beer|sugar alcohol|wine gums?|virgin|mocktail|margarita (mix|pizza)|mojito (mix|lime)|beer[- ]battered|beer bread|beer cheese|beerwurst|beer salami|sour mix|cocktail mix|scotch bonnet|scotch egg|kale, scotch|scotch kale|no alcohol|without alcohol|alcohol extraction/;
+// only a trace (Jeff, Dec 10: still flagged, but say it's a trace): flavour extracts by the teaspoon, "non-alcoholic" drinks (up to 0.5%), kombucha
+const ALC_EXTRACT = /\b(vanilla|almond|lemon|orange|lime|peppermint|mint|spearmint|rum|brandy|bourbon|coffee|anise|maple|coconut|banana|cherry|raspberry|strawberry|hazelnut|butter|pure)\s+(flavou?ring\s+)?extracts?\b/;
+const ALC_TRACE = /non-?alcoholic|alcohol[- ]free|de-?alcoholi[sz]ed|\b(kombucha|malt beverage)\b/;
+const ALC_NOTE = 'Alcohol is contraindicated in citrin deficiency.';
+const ALC_COOK = 'Cooking reduces the alcohol content but doesn’t remove all of it.';
+const normAlc = text => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// {w: the word found, trace: true when only a trace} or null
+function alcoholInfo(text) {
+  const t = normAlc(text);
+  if (!t || ALC_NOT.test(t)) return null;
+  const ex = t.match(ALC_EXTRACT);
+  if (ex) return { w: ex[1] + ' extract', trace: true };
+  const tr = t.match(ALC_TRACE);
+  if (tr) return { w: tr[1] || 'non-alcoholic drink', trace: true };
+  const m = t.match(ALC_RE);
+  return m ? { w: m[1], trace: false } : null;
+}
+function alcoholWord(text) { const a = alcoholInfo(text); return a ? a.w : null; }
+// kind of warning for a food: 'drink' (it is an alcoholic drink), 'dish' (made with alcohol; often cooked), 'trace', or null
+// food categories, a menu section (Pasta, Specialties, Desserts…) or a name that ends in the drink decide drink or dish
+const DRINK_SECTION = /cocktail|drink|\bbar\b|beer|wine|spirit|liqueur|beverage|happy hour|sangria|margarita/i;
+const DRINK_NAME = /^(alcoholic|beverages?)\b|\b(cocktails?|margaritas?|mojitos?|martinis?|daiquiris?|sangria|mimosas?|sake|beers?|ales?|lagers?|stouts?|ciders?|wines?|liqueurs?|spirits?|whiske?y|vodka|rum|gin|tequila|bourbon|brandy|cognac|champagne|prosecco|cava|sherry|port|vermouth|merlot|chardonnay|pinot( noir| grigio| gris)?|cabernet( sauvignon)?|riesling|sauvignon blanc|zinfandel|shiraz)$/;
+function alcoholKind(name, category, section, al) {
+  const a = alcoholInfo(name);
+  if (!a && !(al > 0)) return null;
+  if (a && a.trace) return 'trace';
+  if (category === 'Beverages') return 'drink';
+  if (CATEGORIES.includes(category) && category !== 'Unclassified') return 'dish';
+  if (section) return DRINK_SECTION.test(section) ? 'drink' : 'dish';
+  return DRINK_NAME.test(normAlc(name).replace(/\s*\([^)]*\)\s*$/, '').trim()) ? 'drink' : 'dish';
+}
+const foodAlcKind = d => d ? alcoholKind(d.name || d.n || '', d.category, d.section, d.al) : null;
+const hasAlcohol = d => !!foodAlcKind(d);
+const ALC_TAGS = { drink: '⚠ alcohol', dish: '⚠ made with alcohol', trace: '⚠ trace alcohol' };
+const alcBadge = (kind = 'drink') => `<span class="alc-tag" title="${esc(alcText(kind))}">${ALC_TAGS[kind] || ALC_TAGS.drink}</span>`;
+function alcText(kind, words) {
+  const w = (words || []).filter(x => x && x !== 'alcohol' && x !== 'alcoholic');
+  const what = w.length ? ` (${w.join(', ')})` : '';
+  if (kind === 'trace') return `Contains a trace amount of alcohol${what}. ${ALC_NOTE}`;
+  if (kind === 'dish') return `Made with alcohol${what}. ${ALC_COOK} ${ALC_NOTE}`;
+  return `Contains alcohol${what}. ${ALC_NOTE}`;
+}
+function alcLine(kind = 'drink', words, extra = '') {
+  const t = alcText(kind, words), k = t.indexOf('. ');
+  return `<div class="alc-warn" role="note"><b>⚠ ${esc(t.slice(0, k + 1))}${esc(extra)}</b> ${esc(t.slice(k + 2))}</div>`;
+}
 // ---------- Google sign-in (only needed to save) ----------
 const isAdmin = u => !!u && ADMIN_UIDS.includes(u.uid);
 const userName = u => (u && (u.displayName || '').trim()) || 'Google user';
@@ -174,11 +227,12 @@ async function signIn() {
 async function signOutNow() { await store.ready; await store.A.signOut(store.auth); }
 // the signed-in user, or a Google sign-in first (call this before any other await in a click handler, so the popup isn't blocked)
 async function requireUser() { await store.ready; return store.user || signIn(); }
+const onRecipes = () => { const t = document.getElementById('tab-recipes'); return !!t && !t.classList.contains('hidden'); };
 function renderAccount() {
   const u = store.user;
   const html = u
     ? `<span class="acct-name">Signed in as ${esc(userName(u))}</span><button class="link-btn" data-act="signout" type="button">Sign out</button>`
-    : `<button class="link-btn" data-act="signin" type="button">Sign in with Google</button><span class="acct-note">to save foods</span>`;
+    : `<button class="link-btn" data-act="signin" type="button">Sign in with Google</button><span class="acct-note">${onRecipes() ? 'to rate, edit, and contribute recipes' : 'to save foods'}</span>`;
   document.querySelectorAll('.account').forEach(el => { el.innerHTML = html; });
   const id = $('accountId');
   if (id) id.innerHTML = u ? `Your account id: <code>${esc(u.uid)}</code>${isAdmin(u) ? ' (admin)' : ''}. Paste it into ADMIN_UIDS (foods_config.js) and firestore.rules to manage every food.` : '';
@@ -438,10 +492,10 @@ function tabFromUrl() {
 }
 const TAB_TITLES = { calc: 'PFC calculator', map: 'Food map', scan: 'Food barcode scanner', recipes: 'Recipes' };
 const TAB_SUBTITLES = {
-  calc: 'Determines protein, fat, and carb percentages',
+  calc: 'Determine protein, fat, and carb percentages',
   map: 'See protein, fat, and carbs of food items',
   scan: 'Scan a food barcode to get protein, fat, and carb',
-  recipes: 'Protein, fat, and carbs of recipes, checked against their ingredients',
+  recipes: 'Search for recipes and see their protein, fat, and carbs content.',
 };
 // some file viewers (e.g. previews inside other apps) block changing the URL; never let that stop the page
 function setUrlTab(name, push) {
@@ -456,6 +510,7 @@ function showTab(name, addToHistory = false) {
     $('tabbtn-' + t).setAttribute('aria-selected', t === name);
   });
   if (name === 'map') ensureMap();
+  if (!store.user) renderAccount();      // the sign-in note says what signing in is for on this tab
   if (name !== 'scan') stopCamera();
   hideTooltip();
   setUrlTab(name, addToHistory);
@@ -481,6 +536,7 @@ const calc = {
 };
 let isNetCarbs = false;
 CATEGORIES.forEach(c => calc.category.add(new Option(c, c)));
+calc.category.value = 'Unclassified';   // default until the person picks one (Jeff, Dec 10)
  
 function updateCalc() {
   const m = macroSplit(num(calc.protein.value), num(calc.fat.value), num(calc.carbs.value), num(calc.fiber.value), isNetCarbs);
@@ -1020,14 +1076,14 @@ function updateTable() {
     const vendor = vendorOf(d);
     const tag = d.source && d.source !== 'USDA FoodData Central' && d.source !== vendor && d.source !== 'manual' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}${recatBtn(d.okey, d.name, d.category)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}${hasAlcohol(d) ? alcBadge(foodAlcKind(d)) : ''}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}${recatBtn(d.okey, d.name, d.category)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const extraRow = d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
-    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}${hasAlcohol(d) || x.al > 0 ? alcBadge(foodAlcKind(d) || 'drink') : ''}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>${recatBtn(x.okey, x.name, x.category)}
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -1038,7 +1094,7 @@ function updateTable() {
   const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">From restaurant menus</td></tr>` + onRows.map(d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
-    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}${hasAlcohol(d) ? alcBadge(foodAlcKind(d)) : ''}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -1077,6 +1133,7 @@ function showTooltip(event, d) {
   const per100 = v => d.pwKnown || !d.servingOnly ? v.toFixed(2) + 'g' : '—';
   tooltip.html(`${TT_CLOSE}<table>
 <tr><td colspan=5><strong>${esc(shownName(d.name, vendorOf(d)))}</strong>${vendorOf(d) ? `<br><span class="vendor">${esc(vendorOf(d))}</span>` : ''}</td></tr>
+${hasAlcohol(d) ? `<tr><td colspan=5>${alcLine(foodAlcKind(d), [alcoholWord(d.name)])}</td></tr>` : ''}
 <tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' && d.source !== vendorOf(d) ? ' · ' + esc(d.source) : ''}${d.note ? ' · ' + esc(d.note) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
 <tr><th></th><th>Per 100g</th><th>${servHdr}</th><th>% kcal</th><th>% net kcal</th></tr>
 <tr><td><b>Protein</b></td><td>${per100(d.p)}</td><td>${d.p_serving.toFixed(2)}g</td><td>${d.p_percent.toFixed(1)}%</td><td>${d.p_netpercent.toFixed(1)}%</td></tr>
@@ -1352,6 +1409,7 @@ async function lookup(raw) {
   } finally { lookingUp = false; }
 }
  
+const fmtAlc = v => (Math.round(v * 10) / 10).toString();
 function renderProduct(code, pr) {
   const n = pr.nutriments || {};
   const g = k => (n[k] === undefined || n[k] === '' ? null : num(n[k]));
@@ -1362,6 +1420,9 @@ function renderProduct(code, pr) {
   const category = guessCategory(pr.categories_tags);
   lastProduct = { code, name, per100, sq, category, vendor: String(pr.brands || '').split(',')[0].trim() };
   const missing = per100.p == null || per100.f == null || per100.c == null;
+  const alcVol = g('alcohol_100g') ?? g('alcohol');
+  const offDrink = (pr.categories_tags || []).includes('en:alcoholic-beverages');
+  const alcKind = alcVol > 0.5 || offDrink ? 'drink' : alcVol > 0 ? 'trace' : alcoholKind(name, offDrink || (pr.categories_tags || []).includes('en:beverages') ? 'Beverages' : '');
   const fmt = v => v == null ? '—' : v.toFixed(1) + ' g';
   const row = (cls, sw, label, k) => `<tr class="${cls}"><td><span class="swatch ${sw}"></span>${label}</td><td>${fmt(per100[k])}</td>${serv ? `<td>${fmt(serv[k])}</td>` : ''}</tr>`;
   const img = pr.image_front_small_url || pr.image_front_url;
@@ -1373,6 +1434,7 @@ function renderProduct(code, pr) {
         <div class="product-sub"><code>${code}</code>${pr.quantity ? ' · ' + esc(pr.quantity) : ''}${pr.serving_size ? ' · serving ' + esc(pr.serving_size) : ''}</div>
       </div>
     </div>
+    ${alcKind ? alcLine(alcKind, alcVol > 0 ? [`${fmtAlc(alcVol)}% vol`] : [alcoholWord(name)]) : ''}
     <table class="facts">
       <thead><tr><th></th><th>Per 100 g</th>${serv ? `<th>Per serving (${sq} g)</th>` : ''}</tr></thead>
       <tbody>
@@ -1770,7 +1832,7 @@ window.PFC = {
   esc, num, toast, statusHtml, carbZone, macroSplit, drawDonut, guideline, brandInName, shownName, vendorOf, itemUrl,
   isAdmin, userName, requireUser, signIn, showTab,
   ensureFoodsLoaded, ensureUSDA, baseFoods: () => baseFoods, restaurants: () => fastFoodSource.list(),
-  sendToCalculator, showFoodOnMap, dbg,
+  sendToCalculator, showFoodOnMap, alcoholInfo, alcoholWord, alcBadge, alcLine, dbg,
 };
  
 // ---------- start ----------

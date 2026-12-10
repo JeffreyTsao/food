@@ -103,7 +103,7 @@ async function dsBrowse() {
 }
 function fromFull(info, r) {
   const sv = r.sv || 1;
-  return { key: String(r.id), kind: 'd', id: r.id, n: r.n, s: r.src, img: imgOf(info, r.img), sv, p: r.st.p / sv, f: r.st.f / sv, c: r.st.c / sv, fb: (r.st.fb || 0) / sv, v: r.v, rank: 0 };
+  return { key: String(r.id), kind: 'd', id: r.id, n: r.n, s: r.src, img: imgOf(info, r.img), sv, p: r.st.p / sv, f: r.st.f / sv, c: r.st.c / sv, fb: (r.st.fb || 0) / sv, v: r.v, rank: 0, al: (alcoholOf(r) || {}).kind || null };
 }
 async function dsRecipe(id) {
   const info = await dsInfo();
@@ -181,14 +181,33 @@ async function toggleLike(key) {
 }
 const HEART = on => on ? '♥' : '♡';
  
+// alcohol words in a recipe (dataset record or community doc): from its name and each ingredient's text and matched food
+// alcohol in a recipe: { kind: 'drink' | 'dish' (made with alcohol, often cooked) | 'trace', words } or null
+const AL_KINDS = { 1: 'drink', 2: 'dish', 3: 'trace' };
+function alcoholOf(x) {
+  const texts = x.ing ? [x.n, ...x.ing.flatMap(it => [it.t, it.m])] : [x.name, ...(x.ingredients || []).flatMap(r => [r.t, r.food && r.food.n])];
+  const infos = texts.map(t => t && P.alcoholInfo(t)).filter(Boolean);
+  if (!infos.length) return null;
+  const full = infos.filter(a => !a.trace);
+  const words = [...new Set((full.length ? full : infos).map(a => a.w))];
+  if (!full.length) return { kind: 'trace', words };
+  return { kind: /drink|cocktail|beverage/i.test((x.dt || []).join(' ')) ? 'drink' : 'dish', words };
+}
+const alcOfShort = r => AL_KINDS[r.al] || (r.al ? 'drink' : null);
+function ingAlcTag(...texts) {
+  const a = texts.map(t => t && P.alcoholInfo(t)).find(Boolean);
+  return a ? P.alcBadge(a.trace ? 'trace' : 'drink') : '';
+}
+const alcWarn = a => a ? P.alcLine(a.kind, a.words) : '';
+ 
 // one shape for cards and the detail view
 function fromCommunity(d) {
   const t = sumRows(d.ingredients), sv = Math.max(1, num(d.servings) || 1);
-  return { key: 'c-' + d.id, kind: 'c', doc: d, n: d.name, s: d.createdBy ? `Added by ${d.createdBy.name}` : 'Added in the app', img: safeImg(d.thumb),
+  return { key: 'c-' + d.id, kind: 'c', doc: d, al: (alcoholOf(d) || {}).kind || null, n: d.name, s: d.createdBy ? `Added by ${d.createdBy.name}` : 'Added in the app', img: safeImg(d.thumb),
     sv, p: t.p / sv, f: t.f / sv, c: t.c / sv, fb: t.fb / sv, v: null, time: num(d.timeMin) };
 }
 function fromShort(info, r) {
-  return { key: String(r.i), kind: 'd', id: r.i, n: r.n, s: r.s, img: imgOf(info, r.im), sv: r.sv, p: r.p, f: r.f, c: r.c, fb: r.fb, v: r.v, rank: r.rank };
+  return { key: String(r.i), kind: 'd', id: r.i, n: r.n, s: r.s, img: imgOf(info, r.im), sv: r.sv, p: r.p, f: r.f, c: r.c, fb: r.fb, v: r.v, rank: r.rank, al: alcOfShort(r) || (P.alcoholInfo(r.n) ? (P.alcoholInfo(r.n).trace ? 'trace' : 'dish') : null) };
 }
  
 // =====================================================================
@@ -207,7 +226,7 @@ function card(x) {
   return `<button class="rx-card" type="button" data-open="${esc(x.key)}">
     <span class="rx-img">${x.img ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="rx-ph" aria-hidden="true">🍽</span></span>
     <span class="rx-body">
-      <span class="rx-name">${esc(x.n)}</span>
+      <span class="rx-name">${esc(x.n)}${x.al ? P.alcBadge(x.al) : ''}</span>
       <span class="rx-src">${esc(x.s || '')}</span>
       <span class="rx-line"><span class="pill ${z}">${Math.round(s.cp)}% carbs</span><span class="rx-kcal">${Math.round(s.kcal)} kcal</span>${likeCount(x.key) || iLike(x.key) ? `<span class="rx-likes${iLike(x.key) ? ' on' : ''}" title="Likes">${HEART(iLike(x.key))} ${likeCount(x.key)}</span>` : ''}</span>
       <span class="rx-macros">P ${fmt(x.p)} g <i>${Math.round(s.pp)}%</i> · F ${fmt(x.f)} g <i>${Math.round(s.fp)}%</i> · C ${fmt(x.c)} g <i>${Math.round(s.cp)}%</i> <small>per serving</small></span>
@@ -265,7 +284,7 @@ async function renderList() {
   const commNote = communityErr ? `<p class="rx-note err">Community recipes could not be loaded: ${esc(communityErr.message)}</p>` : '';
   if (!q) {
     if (!ui.onlyNotOk && (!ui.source || ui.source === COMMUNITY)) html += section('Community recipes', commShown, '',
-      commNote || (comm.length ? '' : '<p class="rx-note">No recipes added yet. Tap <b>Add recipe</b> to add the first one.</p>'));
+      commNote || (comm.length ? '' : `<p class="rx-note">No recipes added yet. ${P.store.user ? 'Tap <b>Add recipe</b> to add the first one.' : 'Sign in with Google (at the top) to add the first one.'}</p>`));
     if (info && ui.source === COMMUNITY) renderSources(info, []);
     else if (info) {
       box.innerHTML = html + '<p class="rx-note">Loading recipes…</p>';
@@ -324,15 +343,15 @@ $('rxSearch').addEventListener('input', () => {
   ui.timer = setTimeout(() => { ui.q = $('rxSearch').value; ui.shown = 60; renderList(); }, 300);
 });
 $('rxSearchClear').addEventListener('click', () => { $('rxSearch').value = ''; ui.q = ''; ui.shown = 60; renderList(); $('rxSearch').focus(); });
-const CHIPS = [['rxOnlyGood', 'onlyGood'], ['rxOnlyOk', 'onlyOk'], ['rxOnlyNotOk', 'onlyNotOk']];
-for (const [id, k] of CHIPS) {
-  $(id).addEventListener('click', () => {
-    ui[k] = !ui[k];
-    if (ui[k] && k === 'onlyOk') ui.onlyNotOk = false;
-    if (ui[k] && k === 'onlyNotOk') ui.onlyOk = false;
-    for (const [id2, k2] of CHIPS) $(id2).setAttribute('aria-pressed', ui[k2]);
-    ui.shown = 60; renderList();
-  });
+$('rxOnlyGood').addEventListener('click', () => { ui.onlyGood = !ui.onlyGood; $('rxOnlyGood').setAttribute('aria-pressed', ui.onlyGood); ui.shown = 60; renderList(); });
+// PFC check menu: admins only (to look at recipes the check flagged); everyone else always sees PFC-confirmed recipes
+function setPfc(v) { ui.onlyOk = v === 'ok'; ui.onlyNotOk = v === 'not'; }
+$('rxPfc').addEventListener('change', () => { setPfc($('rxPfc').value); ui.shown = 60; renderList(); });
+function renderAdminControls() {
+  const admin = P.isAdmin(P.store.user);
+  $('rxPfcWrap').classList.toggle('hidden', !admin);
+  if (!admin) { $('rxPfc').value = 'ok'; setPfc('ok'); }
+  $('rxAdd').classList.toggle('hidden', !P.store.user);
 }
 $('rxSort').addEventListener('change', () => { ui.sort = $('rxSort').value; ui.shown = 60; renderList(); });
 $('rxSource').addEventListener('change', () => { ui.source = $('rxSource').value; ui.shown = 60; renderList(); });
@@ -388,7 +407,11 @@ function closeRecipe(fromHistory = false) {
 $('rxDetailClose').addEventListener('click', () => closeRecipe());
 sheet.addEventListener('click', e => { if (e.target === sheet) closeRecipe(); });
  
+// total or net carbs (carbs minus fiber) in a recipe's chart; the button shows which one is used, like the map's
+let netCarbs = false;
 function macroBlock(p, f, c, fb, sv) {
+  const cTotal = c;
+  if (netCarbs) c = Math.max(0, c - (fb || 0));
   const s = split(p, f, c), [z, html] = P.statusHtml(s.cp);
   return `<div class="rx-macro-card">
     <canvas class="donut" id="rxDonut" width="132" height="132"></canvas>
@@ -396,9 +419,10 @@ function macroBlock(p, f, c, fb, sv) {
       <div class="legend">
         <div class="legend-item"><span class="swatch protein"></span><span class="legend-label">Protein</span><span class="legend-value">${fmt(p)} g · ${s.pp.toFixed(0)}%</span></div>
         <div class="legend-item"><span class="swatch fat"></span><span class="legend-label">Fat</span><span class="legend-value">${fmt(f)} g · ${s.fp.toFixed(0)}%</span></div>
-        <div class="legend-item"><span class="swatch carbs"></span><span class="legend-label">Carbs</span><span class="legend-value">${fmt(c)} g · ${s.cp.toFixed(0)}%</span></div>
+        <div class="legend-item"><span class="swatch carbs"></span><span class="legend-label">${netCarbs ? 'Net carbs' : 'Carbs'}</span><span class="legend-value">${fmt(c)} g · ${s.cp.toFixed(0)}%</span></div>
       </div>
-      <div class="kcal">${Math.round(s.kcal)} kcal per serving${fb ? ` · fiber ${fmt(fb)} g` : ''}${sv > 1 ? ` · serves ${fmt(sv)}` : ''}</div>
+      <div class="kcal">${Math.round(split(p, f, cTotal).kcal)} kcal per serving${fb ? ` · fiber ${fmt(fb)} g` : ''}${sv > 1 ? ` · serves ${fmt(sv)}` : ''}</div>
+      <button class="btn rx-net" type="button" data-act="net" title="Switch between total carbs and net carbs (carbs minus fiber)">${netCarbs ? 'Net carbs' : 'Total carbs'}</button>
     </div>
   </div>
   <div class="status-bar ${z}"><div class="dot"></div><div class="status-text">${html}</div></div>`;
@@ -415,7 +439,8 @@ function renderDetail() {
     const img = imgOf(x.info, r.img);
     const src = safeUrl(r.u);
     html += img ? `<img class="rx-hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
-    html += likeBtn(x.key);
+    html += alcWarn(alcoholOf(r));
+    html += likeBtn(x.key, stepsBtn(x));
     html += `<p class="rx-meta">${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : esc(r.src || '')}${r.tw ? ` · ${fmt(r.tw)} g in all` : ''}</p>`;
     const tags = [...(r.dl || []), ...(r.cu || []), ...(r.dt || [])];
     if (tags.length) html += `<p class="rx-tags">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</p>`;
@@ -437,12 +462,12 @@ function renderDetail() {
     </section>`;
     html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map((it, i) => {
       const k = it.g / 100;
-      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}<span class="rx-match">${it.m ? '→ ' + esc(it.m) : 'no matching food in the app'}</span>${it.m ? mapBtn(`d:${i}`) : ''}</td>
+      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}${ingAlcTag(it.t, it.m)}<span class="rx-match">${it.m ? '→ ' + foodLink(`d:${i}`, it.m) : 'no matching food in the app'}</span></td>
         <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>`;
     }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     html += `<h3 class="rx-h3">Instructions</h3><p>${src ? `The steps are on the recipe’s own page: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : 'This recipe has no instructions.'}</p>`;
     html += `<p class="rx-credit">From the <a href="https://huggingface.co/datasets/datahiveai/recipes-with-nutrition" target="_blank" rel="noopener">recipes-with-nutrition</a> dataset (CC BY-NC 4.0).</p>`;
-    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="calc">Open in calculator</button><button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button></div>`;
+    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button></div>`;
   } else {
     const d = x.doc, sv = Math.max(1, num(d.servings) || 1), t = sumRows(d.ingredients);
     perServing = { p: t.p / sv, f: t.f / sv, c: t.c / sv, fb: t.fb / sv };
@@ -453,30 +478,31 @@ function renderDetail() {
     if (num(d.timeMin)) bits.push(`⏱ ${timeText(num(d.timeMin))}`);
     bits.push(`Serves ${fmt(sv)}`);
     if (d.basedOn && safeUrl(d.basedOn.u)) bits.push(`adapted from <a href="${esc(safeUrl(d.basedOn.u))}" target="_blank" rel="noopener">${esc(d.basedOn.n || 'the original')} ↗</a>`);
-    html += likeBtn(x.key);
+    html += alcWarn(alcoholOf(d));
+    html += likeBtn(x.key, stepsBtn(x));
     html += `<p class="rx-meta">${bits.join(' · ')}</p>`;
     html += macroBlock(perServing.p, perServing.f, perServing.c, perServing.fb, sv);
     html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${(d.ingredients || []).map((row, i) => {
       const m = rowMacros(row), fd = row.food;
-      const from = fd ? [row.t ? shortName(fd.n) : '', fd.v || sourceName(fd.ref)].filter(Boolean).join(' · ') : '';
-      return `<tr class="${fd ? '' : 'nomatch'}"><td>${esc(rowText(row))}${fd ? (from ? `<span class="rx-match">${esc(from)}</span>` : '') + mapBtn(`c:${i}`) : '<span class="rx-match">not counted</span>'}</td>
+      const vendor = fd ? fd.v || sourceName(fd.ref) : '';
+      return `<tr class="${fd ? '' : 'nomatch'}"><td>${esc(rowText(row))}${ingAlcTag(rowText(row), fd && fd.n)}${fd ? `<span class="rx-match">→ ${foodLink(`c:${i}`, shortName(fd.n) || fd.n)}${vendor ? ' · ' + esc(vendor) : ''}</span>` : '<span class="rx-match">not counted</span>'}</td>
         <td class="num">${row.g ? fmt(row.g) + ' g' : ''}</td><td class="num rx-pfc">${fd ? `P ${fmt(m.p)} · F ${fmt(m.f)} · C ${fmt(m.c)}` : '—'}</td></tr>`;
     }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     if ((d.equipment || []).length) html += `<h3 class="rx-h3">Equipment</h3><ul class="rx-equip">${d.equipment.map(e => {
       const link = safeUrl(e.u);
       return `<li>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener nofollow">${esc(e.n || hostOf(link))} ↗</a>` : esc(e.n)}</li>`;
     }).join('')}</ul>`;
-    if ((d.steps || []).length) html += `<h3 class="rx-h3">Instructions</h3><ol class="rx-steps">${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
+    if ((d.steps || []).length) html += `<h3 class="rx-h3" id="rxStepsHead">Instructions</h3><ol class="rx-steps">${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
     if (d.notes) html += `<h3 class="rx-h3">Notes</h3><p class="rx-notes">${esc(d.notes)}</p>`;
     const mine = u && (u.uid === (d.createdBy && d.createdBy.uid) || P.isAdmin(u));
-    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="calc">Open in calculator</button>
+    html += `<div class="btn-row rx-actions">
       ${mine ? '<button class="btn" type="button" data-act="edit">Edit</button><button class="btn danger" type="button" data-act="delete">Delete</button>' : `<button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button>`}</div>`;
   }
   html += '<div class="toast hidden" id="rxDetailToast"></div>';
   $('rxDetail').innerHTML = html;
   x.perServing = perServing;
-  P.drawDonut($('rxDonut'), (() => { const s = split(perServing.p, perServing.f, perServing.c); return [s.pp, s.fp, s.cp]; })(),
-    [P.MACRO.protein, P.MACRO.fat, P.MACRO.carbs], 'CARBS', 132);
+  P.drawDonut($('rxDonut'), (() => { const s = split(perServing.p, perServing.f, netCarbs ? Math.max(0, perServing.c - (perServing.fb || 0)) : perServing.c); return [s.pp, s.fp, s.cp]; })(),
+    [P.MACRO.protein, P.MACRO.fat, P.MACRO.carbs], netCarbs ? 'NET CARBS' : 'CARBS', 132);
   if (x.kind === 'c' && (x.doc.photos || []).length) loadPhotos(x);
 }
 async function loadPhotos(x) {
@@ -500,15 +526,21 @@ function rowText(row) {
 }
 const shortName = n => P.shownName(n, '').replace(/,\s*(raw|unprepared)$/i, '');
  
-const PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-11a6 6 0 0 1 12 0c0 5.7-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>';
-function likeBtn(key) {
+function likeBtn(key, extra = '') {
   const on = iLike(key), n = likeCount(key);
-  return `<p class="rx-likerow"><button class="rx-like${on ? ' on' : ''}" type="button" data-act="like" aria-pressed="${on}">${HEART(on)} ${on ? 'Liked' : P.store.user ? 'Like' : 'Sign in to like'}</button>
+  return `<p class="rx-likerow">${extra}<button class="rx-like${on ? ' on' : ''}" type="button" data-act="like" aria-pressed="${on}">${HEART(on)} ${on ? 'Liked' : P.store.user ? 'Like' : 'Sign in to like'}</button>
     <span class="rx-likecount">${n === 1 ? '1 like' : `${n.toLocaleString()} likes`}</span></p>`;
 }
-const mapBtn = id => `<button class="rx-mapbtn" type="button" data-map="${id}" title="See this food on the Food map">${PIN}Food map</button>`;
+const foodLink = (id, name) => `<a class="rx-foodlink" href="#map" data-map="${id}" title="See this food on the Food map">${esc(name)}</a>`;
+const BOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8 7h8M8 11h6"/></svg>';
+// dataset recipes: the steps are on the source page; community recipes: jump to their Instructions section
+function stepsBtn(x) {
+  if (x.kind === 'd') { const u = safeUrl(x.r.u); return u ? `<a class="rx-steps-btn" href="${esc(u)}" target="_blank" rel="noopener">${BOOK}Instructions ↗</a>` : ''; }
+  return (x.doc.steps || []).length ? `<button class="rx-steps-btn" type="button" data-act="steps">${BOOK}Instructions</button>` : '';
+}
 $('rxDetail').addEventListener('click', async e => {
   const mb = e.target.closest('[data-map]');
+  if (mb) e.preventDefault();
   if (mb && current) {
     const [kind, i] = mb.dataset.map.split(':'), x = current;
     let fd = null;
@@ -522,18 +554,13 @@ $('rxDetail').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
   if (!b || !current) return;
   const x = current, act = b.dataset.act;
+  if (act === 'net') { netCarbs = !netCarbs; renderDetail(); return; }
+  if (act === 'steps') { const h = $('rxStepsHead'); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (act === 'like') {
     b.disabled = true;
     try { if (await toggleLike(x.key)) { if (current === x) renderDetail(); if (listShown) renderList(); } }
     catch (err) { console.error(err); P.toast($('rxDetailToast'), 'Could not save the like: ' + err.message, true, 0); }
     finally { b.disabled = false; }
-    return;
-  }
-  if (act === 'calc') {
-    const ps = x.perServing, name = x.kind === 'd' ? x.r.n : x.doc.name;
-    closeRecipe(true);
-    P.sendToCalculator({ name, vendor: x.kind === 'd' ? x.r.src : '', category: 'Mixed dishes', perServing: true,
-      per100: { p: r1(ps.p), f: r1(ps.f), c: r1(ps.c), fbr: r1(ps.fb || 0) }, source: x.kind === 'd' ? 'Recipe: ' + (x.r.u || x.r.n) : 'Recipe: ' + x.doc.name });
     return;
   }
   if (act === 'copy' || act === 'edit') {
@@ -705,7 +732,7 @@ $('rxEdAddRow').addEventListener('click', () => {
   const inputs = $('rxEdRows').querySelectorAll('.ed-food-input'); inputs[inputs.length - 1].focus();
 });
 $('rxEdServings').addEventListener('input', renderTotals);
-
+ 
 // ---------- food picker (search the app's foods while typing an ingredient) ----------
 const picker = $('rxPicker');
 let pick = { i: -1, timer: null, seq: 0, items: [] };
@@ -754,7 +781,7 @@ picker.addEventListener('click', e => {
   if (rowEl && row.food) rowEl.querySelector('.ed-q').focus();
 });
 document.addEventListener('click', e => { if (!picker.classList.contains('hidden') && !e.target.closest('.ed-food')) hidePicker(); });
-
+ 
 // foods: the app's own list (Firebase), then USDA, Open Food Facts and restaurant menus (Cloudflare, or foods.js)
 async function findFoods(q) {
   const words = norm(q).split(/\s+/).filter(Boolean);
@@ -801,7 +828,7 @@ async function findFoods(q) {
   };
   return out.sort((a, b) => score(b) - score(a)).slice(0, 25);
 }
-
+ 
 // ---------- steps, equipment ----------
 function renderSteps() {
   $('rxEdSteps').innerHTML = ed.steps.map((s, i) => `<div class="ed-step"><span class="ed-step-n">${i + 1}</span>
@@ -829,7 +856,7 @@ $('rxEdAddEquip').addEventListener('click', () => {
   if (ed.equipment.length >= MAX_EQUIPMENT) return;
   ed.equipment.push({ n: '', u: '' }); renderEquipment(); const t = $('rxEdEquip').querySelectorAll('input[data-k="n"]'); t[t.length - 1].focus();
 });
-
+ 
 // ---------- photos: shrunk in the browser and kept in Firestore (one document per photo, under 1 MB) ----------
 function renderPhotos() {
   $('rxEdPhotos').innerHTML = ed.photos.map((ph, i) => `<span class="ed-photo"><img src="${esc(ph.data)}" alt=""><button class="icon-x" type="button" data-del-photo="${i}" aria-label="Remove photo">×</button></span>`).join('');
@@ -939,6 +966,7 @@ $('rxEdSave').addEventListener('click', async () => {
 });
  
 $('rxAdd').addEventListener('click', async () => {
+  // shown only when signed in (signing in is the link at the top of the page)
   try { if (!await P.requireUser()) return; } catch (err) { alert(err.message); return; }
   openEditor(null);
 });
@@ -965,7 +993,7 @@ window.PFC_RECIPES = {
     syncFromUrl();
   },
   onGuideline() { if (listShown) renderList(); if (current) renderDetail(); if (!edSheet.classList.contains('hidden')) renderTotals(); },
-  onAccount() { likes.mine = null; if (listShown) loadMyLikes().then(() => { renderList(); if (current) renderDetail(); }, () => {}); if (current) renderDetail(); $('rxAdd').textContent = P.store.user ? 'Add recipe' : 'Sign in to add a recipe'; },
+  onAccount() { likes.mine = null; if (listShown) loadMyLikes().then(() => { renderList(); if (current) renderDetail(); }, () => {}); if (current) renderDetail(); const wasAdmin = ui.admin; ui.admin = P.isAdmin(P.store.user); renderAdminControls(); if (listShown && wasAdmin && !ui.admin) renderList(); },
 };
 window.PFC_RECIPES.onAccount();
 // foods_config.js opened the first tab before this file ran

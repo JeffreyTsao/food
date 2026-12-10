@@ -135,8 +135,12 @@ input[type=number] { -moz-appearance: textfield; }
 .calc-wrap { display: flex; justify-content: center; }
 .label { width: 100%; max-width: 560px; padding: 0; overflow: hidden; }
 .food-meta { padding: 18px 20px 16px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
-.food-line { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(100px, .8fr) auto auto auto; gap: 8px; align-items: center; }
-.food-line #foodName { font-weight: 600; font-size: 16px; }
+.save-meta { display: grid; gap: 10px; padding: 4px 20px 16px; }
+.save-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
+.save-line > * { width: 100%; min-width: 0; }
+.save-line #foodName { font-weight: 600; font-size: 16px; }
+.serving-line .sv-label { margin-left: 10px; }
+.serving-line select { width: auto; }
 .serving-line { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
 .serving-line input { width: 100px; text-align: right; }
 
@@ -397,9 +401,8 @@ input[type=number] { -moz-appearance: textfield; }
 
   /* calculator */
   .food-meta { padding: 14px 14px 12px; }
-  .food-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .food-line #foodName, .food-line #foodVendor, .food-line #saveButton { grid-column: 1 / -1; }
-  .food-line #saveButton { order: 5; }
+  .save-meta { padding: 4px 14px 12px; }
+  .serving-line { flex-wrap: wrap; row-gap: 8px; }
   .serving-line input { width: 110px; }
   .rows { padding: 2px 14px; }
   .amount input { width: 112px; font-size: 20px; }
@@ -499,6 +502,16 @@ body.sheet-open { overflow: hidden; }
 .rx-like.on { color: #e0245e; border-color: #f4b6c8; background: #fff0f4; }
 .rx-like:disabled { opacity: .6; }
 .rx-likecount { font-size: 13px; color: var(--muted); }
+.alc-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: #fdecec; color: #b42318; font-size: 11px; font-weight: 700; white-space: nowrap; vertical-align: 1px; }
+.alc-warn { margin: 6px 0 8px; padding: 8px 11px; border-radius: 10px; background: #fdecec; color: #8a1c13; font-size: 13px; line-height: 1.4; white-space: normal; }
+.alc-warn b { color: #b42318; }
+.rx-select.hidden, #rxAdd.hidden { display: none; }
+.rx-foodlink { color: var(--accent-press); text-decoration: underline; text-decoration-color: rgba(31,138,91,.35); text-underline-offset: 2px; cursor: pointer; }
+.rx-foodlink:hover { text-decoration-color: currentColor; }
+.rx-steps-btn { display: inline-flex; align-items: center; gap: 6px; font: 600 14px var(--font); min-height: 36px; padding: 6px 14px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--accent-press); cursor: pointer; text-decoration: none; }
+.rx-steps-btn svg { width: 17px; height: 17px; }
+.rx-likerow { flex-wrap: wrap; }
+.rx-macro-card .rx-net { margin-top: 8px; align-self: flex-start; }
 .rx-vt td i { font-style: normal; color: var(--muted); font-size: 12px; margin-left: 3px; }
 .rx-mapbtn { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; padding: 3px 8px; min-height: 26px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--accent-press); font: 600 12px var(--font); cursor: pointer; }
 .rx-mapbtn svg { width: 13px; height: 13px; }
@@ -660,7 +673,7 @@ setTimeout(function () {
     <div class="title-row">
       <div class="title-text">
         <h1 id="pageTitle">PFC calculator</h1>
-        <p class="subtitle" id="pageSubtitle">Determines protein, fat, and carb percentages</p>
+        <p class="subtitle" id="pageSubtitle">Determine protein, fat, and carb percentages</p>
       </div>
       <div class="head-actions">
       <nav class="tabs" role="tablist">
@@ -691,18 +704,13 @@ setTimeout(function () {
     <div class="calc-wrap">
       <div class="card label">
         <div class="food-meta">
-          <div class="food-line">
-            <input type="text" id="foodName" placeholder="Food name" autocomplete="off" aria-label="Food name">
-            <input type="text" id="foodVendor" placeholder="Vendor or brand (optional)" autocomplete="off" aria-label="Vendor or brand">
-            <select id="foodCategory" aria-label="Category"></select>
+          <div class="serving-line">
+            <label for="foodBasis">Amounts are</label>
             <select id="foodBasis" aria-label="Amounts are">
               <option value="serving" selected>per serving</option>
               <option value="100g">per 100g</option>
             </select>
-            <button class="btn primary" id="saveButton" type="button" disabled>Save</button>
-          </div>
-          <div class="serving-line">
-            <label for="servingGrams">Serving weight</label>
+            <label for="servingGrams" class="sv-label">Serving weight</label>
             <input type="number" id="servingGrams" min="0" step="any" inputmode="decimal" placeholder="optional">
             <span>g</span>
           </div>
@@ -739,6 +747,18 @@ setTimeout(function () {
         <div class="status-bar good" id="statusBar">
           <div class="dot"></div>
           <div class="status-text" id="statusText"><b>Enter amounts to check the guideline</b></div>
+        </div>
+
+        <!-- saving: below the chart, on two lines -->
+        <div class="save-meta">
+          <div class="save-line">
+            <input type="text" id="foodName" placeholder="Food name" autocomplete="off" aria-label="Food name">
+            <input type="text" id="foodVendor" placeholder="Brand (optional)" autocomplete="off" aria-label="Vendor or brand">
+          </div>
+          <div class="save-line">
+            <select id="foodCategory" aria-label="Category"></select>
+            <button class="btn primary" id="saveButton" type="button" disabled>Save</button>
+          </div>
         </div>
 
         <div class="toast calc-toast hidden" id="calcToast"></div>
@@ -839,13 +859,13 @@ setTimeout(function () {
       </div>
       <div class="btn-row rx-chips">
         <button class="chip" id="rxOnlyGood" type="button" aria-pressed="false">Within carb guideline</button>
-        <button class="chip" id="rxOnlyOk" type="button" aria-pressed="true" title="The ingredients, matched to foods in this app, add up to about the protein, fat and carbs the recipe states">PFC confirmed</button>
-        <button class="chip" id="rxOnlyNotOk" type="button" aria-pressed="false" title="Recipes whose ingredients add up to different numbers, or could only be partly checked">PFC not confirmed</button>
+        <label class="rx-select hidden" id="rxPfcWrap" title="Admins only: PFC confirmed means the ingredients, matched to foods in this app, add up to about the protein, fat and carbs the recipe states"><span>PFC</span><select id="rxPfc" aria-label="PFC check">
+          <option value="ok">PFC confirmed</option><option value="not">PFC not confirmed</option><option value="all">All recipes</option></select></label>
         <label class="rx-select"><span>Sort</span><select id="rxSort" aria-label="Sort recipes">
           <option value="match">Best match</option><option value="likes">Most liked</option><option value="kcalUp">Fewest calories</option>
           <option value="kcalDown">Most calories</option><option value="carbs">Lowest carb %</option></select></label>
         <label class="rx-select"><span>Source</span><select id="rxSource" aria-label="Recipe source"><option value="">All sources</option></select></label>
-        <button class="btn primary" id="rxAdd" type="button">Add recipe</button>
+        <button class="btn primary hidden" id="rxAdd" type="button">Add recipe</button>
       </div>
     </div>
     <div id="rxList"><p class="rx-note">Loading recipes…</p></div>

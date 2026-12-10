@@ -861,7 +861,7 @@ function recipeFiles(recipes, files) {
   const im = u => u && base && u.startsWith(base) ? u.slice(base.length) : u;
   const per = (r, k) => r1(r.st[k] / r.sv);
   const words = a => (a || []).join(' ');
-  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v,
+  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v, ...(r.al ? { al: r.al } : {}),
     h: [words(r.cu), words(r.dt)].join(' ').trim() });   // not meal type: "lunch/dinner" is on most recipes and made one huge search piece
   const rows = recipes.map(short);
   const { shards, split } = makeShards(recipes.map((r, i) => r.n + ' ' + rows[i].h));
@@ -1321,6 +1321,28 @@ function rxNutrient(data, tags, labels) {
 const rxList = s => { const v = rxJson(s); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; };
 const r2x = v => v == null ? null : Math.round(v * 100) / 100;
 
+// alcohol in a recipe (Jeff: alcohol is contraindicated in citrin deficiency); same word list as foods_config.js — keep the two in step
+const ALC_RE = /\b(alcohol|alcoholic|wines?|beers?|ale|lager|stout|porter|hard cider|sake|mirin|shaoxing|sherry|port wine|marsala|madeira|vermouth|champagne|prosecco|cava|rum|vodka|gin|tequila|mezcal|whiske?y|bourbon|scotch|brandy|cognac|armagnac|calvados|kirsch|grappa|liqueurs?|schnapps|absinthe|amaretto|kahlua|baileys|cointreau|grand marnier|triple sec|campari|aperol|limoncello|frangelico|chambord|ouzo|sambuca|pernod|chartreuse|creme de (cacao|menthe|cassis|violette|banane)|cachaca|pisco|drambuie|soju|shochu|curacao|midori|malibu rum|jagermeister|galliano|tia maria|irish cream|st[- ]germain|guinness|merlot|chardonnay|cabernet|pinot|riesling|sauvignon|shiraz|zinfandel|margaritas?|mojitos?|martinis?|daiquiris?|sangria|mimosas?|spiked|cordials?|bitters|\d+ proof)\b/;
+// never alcohol: vinegar, soft drinks, mixes, foods only named after a drink
+const ALC_NOT = /vinegar|root beer|ginger beer|ginger ale|birch beer|sugar alcohol|wine gums?|virgin|mocktail|margarita (mix|pizza)|mojito (mix|lime)|beer[- ]battered|beer bread|beer cheese|beerwurst|beer salami|sour mix|cocktail mix|scotch bonnet|scotch egg|kale, scotch|scotch kale|no alcohol|without alcohol|alcohol extraction/;
+// only a trace (Jeff, Dec 10: still flagged, but say it's a trace): flavour extracts by the teaspoon, "non-alcoholic" drinks (up to 0.5%), kombucha
+const ALC_EXTRACT = /\b(vanilla|almond|lemon|orange|lime|peppermint|mint|spearmint|rum|brandy|bourbon|coffee|anise|maple|coconut|banana|cherry|raspberry|strawberry|hazelnut|butter|pure)\s+(flavou?ring\s+)?extracts?\b/;
+const ALC_TRACE = /non-?alcoholic|alcohol[- ]free|de-?alcoholi[sz]ed|\b(kombucha|malt beverage)\b/;
+const ALC_NOTE = 'Alcohol is contraindicated in citrin deficiency.';
+const ALC_COOK = 'Cooking reduces the alcohol content but doesn’t remove all of it.';
+const normAlc = text => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// {w: the word found, trace: true when only a trace} or null
+function alcoholInfo(text) {
+  const t = normAlc(text);
+  if (!t || ALC_NOT.test(t)) return null;
+  const ex = t.match(ALC_EXTRACT);
+  if (ex) return { w: ex[1] + ' extract', trace: true };
+  const tr = t.match(ALC_TRACE);
+  if (tr) return { w: tr[1] || 'non-alcoholic drink', trace: true };
+  const m = t.match(ALC_RE);
+  return m ? { w: m[1], trace: false } : null;
+}
+function alcoholWord(text) { const a = alcoholInfo(text); return a ? a.w : null; }
 function rxRecipe(row, idx, unmatched) {
   const name = String(row.recipe_name || '').trim();
   const ingRaw = rxJson(row.ingredients);
@@ -1368,6 +1390,9 @@ function rxRecipe(row, idx, unmatched) {
     cu: rxList(row.cuisine_type), mt: rxList(row.meal_type), dt: rxList(row.dish_type), dl: rxList(row.diet_labels), hl: rxList(row.health_labels),
     lines: rxList(row.ingredient_lines), ing,
   };
+  // alcohol: 1 = a drink (dish type drinks/cocktail), 2 = made with alcohol (often cooked), 3 = only a trace (extracts, "non-alcoholic" drinks, kombucha)
+  const alc = [name, ...ing.flatMap(it => [it.t, it.m])].map(t => t && alcoholInfo(t)).filter(Boolean);
+  if (alc.length) out.al = alc.every(a => a.trace) ? 3 : /drink|cocktail|beverage/i.test(out.dt.join(' ')) ? 1 : 2;
   return out;
 }
 
