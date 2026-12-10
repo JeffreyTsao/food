@@ -1183,6 +1183,9 @@ Object.assign(RX_ALIASES, {
   'bisquick': ["MARTHA WHITE FOODS, Martha White's Buttermilk Biscuit Mix, dry", 'Pancakes, plain, dry mix, complete (includes buttermilk)'], 'baking mix': ["MARTHA WHITE FOODS, Martha White's Buttermilk Biscuit Mix, dry", 'Pancakes, plain, dry mix, complete (includes buttermilk)'],
   'fingerling': 'Potatoes, gold, without skin, raw', 'fingerling potatoes': 'Potatoes, gold, without skin, raw', 'new potatoes': 'Potatoes, red, without skin, raw', 'baby potatoes': 'Potatoes, red, without skin, raw', 'red potatoes': 'Potatoes, red, without skin, raw', 'yukon gold potatoes': 'Potatoes, gold, without skin, raw',
   'lentils': 'Lentils, dry', 'red lentils': ['Lentils, pink or red, raw', 'Lentils, dry'],
+  'instant noodles': 'Soup, ramen noodle, any flavor, dry', 'instant noodle': 'Soup, ramen noodle, any flavor, dry', 'instant ramen': 'Soup, ramen noodle, any flavor, dry',
+  'ramen noodles': 'Soup, ramen noodle, any flavor, dry', 'ramen': 'Soup, ramen noodle, any flavor, dry', 'cup noodles': 'Soup, ramen noodle, any flavor, dry', 'packaged ramen noodles': 'Soup, ramen noodle, any flavor, dry',
+  'chow mein noodles': 'Noodles, chinese, chow mein', 'soba noodles': 'Noodles, japanese, soba, dry', 'soba': 'Noodles, japanese, soba, dry',
   // second batch
   'breadcrumb': BREADCRUMBS, 'chipotle': RED_CHILI, 'chipotle peppers in adobo': RED_CHILI, 'chipotle chiles in adobo': RED_CHILI, 'chipotles in adobo': RED_CHILI, 'chipotle chile in adobo': RED_CHILI, 'chipotle pepper in adobo': RED_CHILI, 'chipotle in adobo': RED_CHILI,
   'red chilies': RED_CHILI, 'dried red chilies': RED_CHILI, 'dried red chiles': RED_CHILI, 'crushed red chile flakes': CHILI_FLAKES, 'ancho chile powder': 'Spices, chili powder', 'chipotle chile powder': 'Spices, chili powder', 'pimenton': 'Spices, paprika',
@@ -1193,6 +1196,7 @@ Object.assign(RX_ALIASES, {
   'chardonnay': WHITE_WINE, 'sauvignon blanc': WHITE_WINE, 'cabernet sauvignon': 'Alcoholic beverage, wine, table, red', 'guinness': 'Alcoholic beverage, beer, regular, all', 'stout': 'Alcoholic beverage, beer, regular, all', 'lager': 'Alcoholic beverage, beer, regular, all',
   'nori': 'Seaweed, laver, raw', 'kombu': 'Seaweed, kelp, raw', 'escarole': 'Endive, raw', 'frisee': 'Endive, raw', 'broccolini': 'Broccoli, raw', 'sweetcorn': 'Corn, sweet, yellow, raw', 'haricots verts': 'Beans, snap, green, raw',
   'coleslaw': 'Fast foods, coleslaw', 'chicken bouillon granules': ['Soup, chicken broth or bouillon, dry', 'Soup, bouillon cubes and granules, low sodium, dry'], 'chicken bouillon': ['Soup, chicken broth or bouillon, dry', 'Soup, bouillon cubes and granules, low sodium, dry'],
+  'beef bouillon': ['Soup, beef broth or bouillon, powder, dry', 'Soup, beef broth, cubed, dry'], 'beef bouillon cubes': 'Soup, beef broth, cubed, dry', 'beef bouillon cube': 'Soup, beef broth, cubed, dry',
   'beef bouillon granules': ['Soup, beef broth or bouillon, powder, dry', 'Soup, bouillon cubes and granules, low sodium, dry'], 'fine grain sea salt': 'Salt, table', 'chicken cutlets': 'Chicken, breast, boneless, skinless, raw',
   'san marzano tomatoes': 'Tomatoes, whole, canned, solids and liquids, with salt added', 'passata': ['Tomato, puree, canned', 'Tomato products, canned, puree, without salt added'], 'rotel': 'Tomatoes, canned, red, ripe, diced',
   'ground flax': ['Flaxseed, ground', 'Seeds, flaxseed'], 'flaxseed': ['Flaxseed, ground', 'Seeds, flaxseed'], 'ground flaxseed': ['Flaxseed, ground', 'Seeds, flaxseed'], 'seltzer': 'Beverages, water, tap, drinking', 'liquid smoke': 'Beverages, water, tap, drinking',
@@ -1254,8 +1258,19 @@ function rxClean(food) {
   return s;
 }
 
+// a flavour is not the food: "instant noodles, chicken flavoured with flavour sachets" is noodles, "vanilla-flavored yogurt" is yogurt
+function rxStripFlavour(s) {
+  const t = s
+    .replace(/\b(with |and )?(the |its )?(flavou?r(ing)?|seasoning|sauce|soup) (sachets?|packets?|packs?|pouch(es)?)\b/g, ' ')
+    .replace(/\bflavou?r(ed|s)? with [a-z' -]+?(?=,|$)/g, ' ')
+    .replace(/\b([a-z']+)[- ]flavou?r(ed|s)? (bouillon|broth|stock|base|soup)\b/g, '$1 $3')
+    .replace(/\b([a-z']+ )?[a-z']+[- ]flavou?r(ed|s)?\b/g, m => /^(any|natural|artificial|no|un)\b/.test(m) ? ' ' : ' ')
+    .replace(/\b(any|natural|artificial|added|no) flavou?rs?\b/g, ' ')
+    .replace(/\s*,\s*(,\s*)*/g, ', ').replace(/^[ ,]+|[ ,]+$/g, '').replace(/\s+/g, ' ').trim();
+  return /[a-z]{3}/.test(t) ? t : s;
+}
 function rxMatch(idx, food) {
-  const raw = rxClean(food);
+  const raw = rxStripFlavour(rxClean(food));
   if (!raw) return null;
   const al = idx.aliasRow.get(raw) || idx.aliasRow.get(raw.replace(/s$/, '')) || idx.aliasRow.get(raw.replace(/-/g, ' '));
   if (al) return { r: al, how: 'alias' };
