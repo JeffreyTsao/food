@@ -1,19 +1,6 @@
 rules_version = '2';
-// Firestore rules for the PFC food app (Firebase console > Firestore Database > Rules).
-// - Anyone can read the food list, without signing in.
-// - Adding a food needs a Google sign-in, and the food must name its author (createdBy.uid = the signed-in account).
-// - Only the author, or an admin, can change or delete a food; nobody can change who added it.
-// - Anonymous sign-ins can no longer write.
-// - Recipes (Recipes tab) work the same way: anyone can read, signed-in people add, only the author or an admin changes or deletes.
-//   Their photos are separate documents in recipe_photos (each under 1 MB), which can be added and deleted but not changed.
-// - Likes: signed-in people can like a recipe once and take back only their own like; the like count can only move with a like.
-// If your project has other rules (other apps), add the "match /artifacts/..." blocks below inside your existing
-// "match /databases/{database}/documents" block, and make sure no broader rule (for example one ending in
-// {document=**} that allows writes) also covers these paths: Firestore allows a write if ANY matching rule allows it.
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // Admin account ids (Jeff's is filled in; it is also in ADMIN_UIDS in foods_config.js). More than one: ['id1', 'id2'].
     function isAdmin() {
       return request.auth != null && request.auth.uid in ['cT7yAN2LlwgRVdmx53zofh3wq3d2'];
     }
@@ -30,9 +17,7 @@ service cloud.firestore {
     function author(d) {
       return d.get('createdBy', {}).get('uid', null);
     }
-
-    // saved foods (Calculator and Scan tabs)
-    match /artifacts/{appId}/public/data/foods/{foodId} {
+    match /artifacts/{appId}/public/data/pfc/app/foods/{foodId} {
       allow read: if true;
       allow create: if signedIn() && validFood(request.resource.data)
         && request.resource.data.createdBy.uid == request.auth.uid
@@ -45,14 +30,10 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if signedIn() && (author(resource.data) == request.auth.uid || isAdmin());
     }
-
-    // restaurant menus (only used when the app has no Cloudflare address); written by the admin only
-    match /artifacts/{appId}/public/data/fastfood/{docId} {
+    match /artifacts/{appId}/public/data/pfc/app/fastfood/{docId} {
       allow read: if true;
       allow write: if isAdmin();
     }
-
-    // recipes added in the Recipes tab
     function validRecipe(d) {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 200
         && d.servings is number && d.servings > 0 && d.servings <= 1000
@@ -64,7 +45,7 @@ service cloud.firestore {
         && (!('thumb' in d) || d.thumb == null || (d.thumb is string && d.thumb.size() <= 40000))
         && d.size() <= 30;
     }
-    match /artifacts/{appId}/public/data/recipes/{recipeId} {
+    match /artifacts/{appId}/public/data/pfc/app/recipes/{recipeId} {
       allow read: if true;
       allow create: if signedIn() && validRecipe(request.resource.data)
         && request.resource.data.createdBy.uid == request.auth.uid
@@ -77,8 +58,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if signedIn() && (author(resource.data) == request.auth.uid || isAdmin());
     }
-    // recipe photos: one picture per document (a data: URL, shrunk in the browser to under 850 KB)
-    match /artifacts/{appId}/public/data/recipe_photos/{photoId} {
+    match /artifacts/{appId}/public/data/pfc/app/recipe_photos/{photoId} {
       allow read: if true;
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['data', 'recipe', 'createdBy', 'createdAt'])
@@ -89,48 +69,82 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if signedIn() && (author(resource.data) == request.auth.uid || isAdmin());
     }
-
-    // likes (Recipes tab): one document per person and recipe, id "<recipe>__<uid>", plus one count document per recipe.
-    // A like and its count change together (one transaction), so each person can add or take back only their own like,
-    // and the count always moves by exactly one.
+    // ---- PFC app: everything lives under artifacts/<appId>/public/data/pfc/app/<collection> ----
+    // likes and dislikes (Recipes tab): one vote document per person and recipe, id "<recipe>__<uid>", {uid, recipe, v: 1 or -1, at},
+    // plus one count document per recipe {n: likes, d: dislikes}. A vote and its count change together (one transaction),
+    // so each person can add, switch or take back only their own vote, and the counts always move with it.
+    // (Votes saved before dislikes existed have no v and count as a like.)
     function likePath(appId, recipe, uid) {
-      return /databases/$(database)/documents/artifacts/$(appId)/public/data/recipe_likes/$(recipe + '__' + uid);
+      return /databases/$(database)/documents/artifacts/$(appId)/public/data/pfc/app/recipe_likes/$(recipe + '__' + uid);
     }
     function countPath(appId, recipe) {
-      return /databases/$(database)/documents/artifacts/$(appId)/public/data/recipe_like_counts/$(recipe);
+      return /databases/$(database)/documents/artifacts/$(appId)/public/data/pfc/app/recipe_like_counts/$(recipe);
     }
-    function countNow(appId, recipe) {
-      return exists(countPath(appId, recipe)) ? get(countPath(appId, recipe)).data.n : 0;
+    function countNow(appId, recipe, f) {
+      return exists(countPath(appId, recipe)) ? get(countPath(appId, recipe)).data.get(f, 0) : 0;
     }
-    match /artifacts/{appId}/public/data/recipe_likes/{likeId} {
+    function voteBefore(appId, recipe, uid) {
+      return exists(likePath(appId, recipe, uid)) ? get(likePath(appId, recipe, uid)).data.get('v', 1) : 0;
+    }
+    function voteAfter(appId, recipe, uid) {
+      return existsAfter(likePath(appId, recipe, uid)) ? getAfter(likePath(appId, recipe, uid)).data.get('v', 1) : 0;
+    }
+    function one(b) { return b ? 1 : 0; }
+    // the count document after this write must equal the count now, moved by this person's vote change
+    function countFollows(appId, recipe, was, now) {
+      return existsAfter(countPath(appId, recipe))
+        && getAfter(countPath(appId, recipe)).data.get('n', 0) == countNow(appId, recipe, 'n') + one(now == 1) - one(was == 1)
+        && getAfter(countPath(appId, recipe)).data.get('d', 0) == countNow(appId, recipe, 'd') + one(now == -1) - one(was == -1);
+    }
+    function validVote(d, likeId) {
+      return d.keys().hasOnly(['uid', 'recipe', 'v', 'at']) && d.uid == request.auth.uid
+        && d.recipe is string && d.recipe.size() <= 100 && likeId == d.recipe + '__' + request.auth.uid
+        && (d.v == 1 || d.v == -1) && d.at == request.time;
+    }
+    match /artifacts/{appId}/public/data/pfc/app/recipe_likes/{likeId} {
       allow read: if true;
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'recipe', 'at'])
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.recipe is string && request.resource.data.recipe.size() <= 100
-        && likeId == request.resource.data.recipe + '__' + request.auth.uid
-        && request.resource.data.at == request.time
-        && getAfter(countPath(appId, request.resource.data.recipe)).data.n == countNow(appId, request.resource.data.recipe) + 1;
-      allow update: if false;
+      allow create: if signedIn() && validVote(request.resource.data, likeId)
+        && countFollows(appId, request.resource.data.recipe, 0, request.resource.data.v);
+      allow update: if signedIn() && resource.data.uid == request.auth.uid && validVote(request.resource.data, likeId)
+        && request.resource.data.recipe == resource.data.recipe && request.resource.data.v != resource.data.get('v', 1)
+        && countFollows(appId, resource.data.recipe, resource.data.get('v', 1), request.resource.data.v);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid
-        && getAfter(countPath(appId, resource.data.recipe)).data.n == countNow(appId, resource.data.recipe) - 1;
+        && countFollows(appId, resource.data.recipe, resource.data.get('v', 1), 0);
     }
-    match /artifacts/{appId}/public/data/recipe_like_counts/{recipe} {
+    match /artifacts/{appId}/public/data/pfc/app/recipe_like_counts/{recipe} {
       allow read: if true;
-      allow create: if signedIn() && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1
-        && !exists(likePath(appId, recipe, request.auth.uid)) && existsAfter(likePath(appId, recipe, request.auth.uid));
-      allow update: if signedIn() && request.resource.data.keys().hasOnly(['n'])
-        && ((request.resource.data.n == resource.data.n + 1
-              && !exists(likePath(appId, recipe, request.auth.uid)) && existsAfter(likePath(appId, recipe, request.auth.uid)))
-          || (request.resource.data.n == resource.data.n - 1
-              && exists(likePath(appId, recipe, request.auth.uid)) && !existsAfter(likePath(appId, recipe, request.auth.uid))));
+      allow create, update: if signedIn() && request.resource.data.keys().hasOnly(['n', 'd'])
+        && voteBefore(appId, recipe, request.auth.uid) != voteAfter(appId, recipe, request.auth.uid)
+        && request.resource.data.get('n', 0) == (resource == null ? 0 : resource.data.get('n', 0))
+             + one(voteAfter(appId, recipe, request.auth.uid) == 1) - one(voteBefore(appId, recipe, request.auth.uid) == 1)
+        && request.resource.data.get('d', 0) == (resource == null ? 0 : resource.data.get('d', 0))
+             + one(voteAfter(appId, recipe, request.auth.uid) == -1) - one(voteBefore(appId, recipe, request.auth.uid) == -1);
       allow delete: if isAdmin();
     }
 
-    // category changes made by the admin (kept across data refreshes); everyone can read them
-    match /artifacts/{appId}/public/data/overrides/{docId} {
+    match /artifacts/{appId}/public/data/pfc/app/overrides/{docId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+    // the admin may write anything under pfc/ (the one-time move in Settings copies documents as they are)
+    match /artifacts/{appId}/public/data/pfc/{path=**} {
+      allow write: if isAdmin();
+    }
+    // OLD places of the PFC data (before the move to pfc/app/): readable so the move can copy them, deletable by the admin,
+    // nothing else. After the move, keep them listed so the catch-all below never opens these names.
+    function oldPfcCollections() {
+      return ['foods', 'fastfood', 'recipes', 'recipe_photos', 'recipe_likes', 'recipe_like_counts', 'overrides'];
+    }
+    match /artifacts/{appId}/public/data/{coll}/{docId} {
+      allow read: if coll in oldPfcCollections();
+      allow delete: if isAdmin() && coll in oldPfcCollections();
+    }
+    // 'pfc' plus the old names are closed to the catch-all; everything else under public/data (wine.js, other apps) stays open to any signed-in user
+    function pfcCollections() {
+      return ['pfc'].concat(oldPfcCollections());
+    }
+    match /artifacts/{appId}/public/data/{coll}/{docId=**} {
+      allow read, write: if request.auth != null && !(coll in pfcCollections());
     }
   }
 }

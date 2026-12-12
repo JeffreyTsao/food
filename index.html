@@ -497,6 +497,13 @@ body.sheet-open { overflow: hidden; }
 .rx-select select { font: 600 13.5px var(--font); min-height: 36px; padding: 6px 28px 6px 12px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); max-width: 190px; }
 .rx-likes { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: auto; }
 .rx-likes.on { color: #e0245e; }
+.rx-likes.rx-dis { margin-left: 8px; }
+.move-log { font: 12px ui-monospace, Menlo, monospace; background: #f2f2f7; border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; margin: 8px 0 0; }
+.rx-keto { display: inline-block; margin-left: 2px; padding: 1px 7px; border-radius: 100px; background: #e7f0ff; color: #2856c7; font: 700 11px var(--font); vertical-align: 2px; }
+.rx-likes.rx-dis.on, .rx-like.rx-dis.on { color: #3a5bd9; }
+.rx-like.rx-dis.on { border-color: #b9c6f4; background: #f0f3ff; }
+.rx-thumb { width: 1em; height: 1em; vertical-align: -0.15em; }
+.rx-like { display: inline-flex; align-items: center; gap: 5px; }
 .rx-likerow { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
 .rx-like { font: 600 14px var(--font); min-height: 36px; padding: 6px 14px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; }
 .rx-like.on { color: #e0245e; border-color: #f4b6c8; background: #fff0f4; }
@@ -506,6 +513,7 @@ body.sheet-open { overflow: hidden; }
 .alc-warn { margin: 6px 0 8px; padding: 8px 11px; border-radius: 10px; background: #fdecec; color: #8a1c13; font-size: 13px; line-height: 1.4; white-space: normal; }
 .alc-warn b { color: #b42318; }
 .rx-select.hidden, #rxAdd.hidden { display: none; }
+#rxCarbsWrap select { max-width: none; }
 .rx-foodlink { color: var(--accent-press); text-decoration: underline; text-decoration-color: rgba(31,138,91,.35); text-underline-offset: 2px; cursor: pointer; }
 .rx-foodlink:hover { text-decoration-color: currentColor; }
 .rx-steps-btn { display: inline-flex; align-items: center; gap: 6px; font: 600 14px var(--font); min-height: 36px; padding: 6px 14px; border-radius: 100px; border: 1px solid var(--line); background: var(--card); color: var(--accent-press); cursor: pointer; text-decoration: none; }
@@ -624,6 +632,8 @@ body.sheet-open { overflow: hidden; }
   .rx-select { flex: 1 1 40%; min-width: 0; }
   .rx-select > span { display: none; }
   .rx-select select { width: 100%; max-width: none; }
+  #rxCarbsWrap { flex-basis: 100%; }
+  .rx-vl { display: none; }
   .rx-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .rx-body { padding: 9px 10px 11px; }
   .rx-name { font-size: 14.5px; }
@@ -858,11 +868,12 @@ setTimeout(function () {
         <button id="rxSearchClear" type="button" aria-label="Clear search">×</button>
       </div>
       <div class="btn-row rx-chips">
-        <button class="chip" id="rxOnlyGood" type="button" aria-pressed="false">Within carb guideline</button>
+        <label class="rx-select" id="rxCarbsWrap"><span>Carbs</span><select id="rxCarbs" aria-label="Carbs filter">
+          <option value="mod" selected>Low to moderate carbs</option><option value="low">Low carbs</option><option value="keto">Keto</option><option value="any">Any carbs</option></select></label>
         <label class="rx-select hidden" id="rxPfcWrap" title="Admins only: PFC confirmed means the ingredients, matched to foods in this app, add up to about the protein, fat and carbs the recipe states"><span>PFC</span><select id="rxPfc" aria-label="PFC check">
           <option value="ok">PFC confirmed</option><option value="not">PFC not confirmed</option><option value="all">All recipes</option></select></label>
         <label class="rx-select"><span>Sort</span><select id="rxSort" aria-label="Sort recipes">
-          <option value="match">Best match</option><option value="likes">Most liked</option><option value="kcalUp">Fewest calories</option>
+          <option value="likes" selected>Most liked</option><option value="match">Best match</option><option value="kcalUp">Fewest calories</option>
           <option value="kcalDown">Most calories</option><option value="carbs">Lowest carb %</option></select></label>
         <label class="rx-select"><span>Source</span><select id="rxSource" aria-label="Recipe source"><option value="">All sources</option></select></label>
         <button class="btn primary hidden" id="rxAdd" type="button">Add recipe</button>
@@ -960,6 +971,12 @@ setTimeout(function () {
     <div class="account sheet-account"></div>
     <p class="sheet-note">Everything works without signing in. Sign in with Google only to save foods; saved foods show your name, so others know who added them. Your email address is not stored.</p>
     <p class="sheet-note" id="accountId"></p>
+    <div id="pfcMove" class="hidden">
+      <p class="sheet-label">Admin: move data</p>
+      <p class="sheet-note">One-time move of saved foods, recipes, photos, likes, menus and category changes from <code>public/data/…</code> to <code>public/data/pfc/app/…</code> in Firestore. Copy first, check the app, then delete the old copies.</p>
+      <div class="btn-row"><button class="btn" id="pfcMoveCopy" type="button">Copy and check</button><button class="btn" id="pfcMoveDelete" type="button" disabled>Delete old copies</button></div>
+      <pre class="move-log hidden" id="pfcMoveLog"></pre>
+    </div>
     <p class="sheet-label">Data sources</p>
     <ul class="credits">
       <li>Contains data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, available under the

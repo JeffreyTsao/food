@@ -13,7 +13,8 @@ window.addEventListener('error', e => {
  
 // =====================================================================
 // Firebase — same project/collection layout as ../lib/firebase.js
-// (docs live at artifacts/<appId>/public/data/<collection>).
+// PFC data lives at artifacts/<appId>/public/data/pfc/app/<collection> (PFC_PATH below);
+// before Dec 2026 it was at artifacts/<appId>/public/data/<collection> (OLD_PFC_PATH, kept only for the one-time move in Settings).
 // Paste the firebaseConfig object from lib/firebase.js over this one.
 // =====================================================================
 const FIREBASE_CONFIG = {
@@ -26,6 +27,10 @@ const FIREBASE_CONFIG = {
       measurementId: "G-E85CLC0M3W"
 };
 const COLLECTION_NAME = "foods";
+const PFC_PATH = ['public', 'data', 'pfc', 'app'];       // under artifacts/<appId>
+const OLD_PFC_PATH = ['public', 'data'];
+// every PFC collection (the Settings move copies these; firestore.rules lists the same names)
+const PFC_COLLECTIONS = ['foods', 'fastfood', 'recipes', 'recipe_photos', 'recipe_likes', 'recipe_like_counts', 'overrides'];
 const FB_VERSION = "10.14.1";
 // =====================================================================
 // Food data on Cloudflare (uploaded by: node update-foods.mjs --all --cloudflare).
@@ -133,6 +138,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 // Reading needs no sign-in (Firestore rules allow public reads). Saving needs a Google sign-in; each saved food
 // records who added it (createdBy: {uid, name}) and who last changed it (updatedBy). Email addresses are never stored.
 const store = { ready: null, db: null, col: null, fs: null, auth: null, A: null, user: null };
+const pfcCol = (name, old = false) => store.fs.collection(store.db, 'artifacts', FIREBASE_CONFIG.appId, ...(old ? OLD_PFC_PATH : PFC_PATH), name);
 store.ready = (async () => {
   if (FIREBASE_CONFIG.apiKey.startsWith('PASTE_')) throw new Error('Firebase apiKey not set — paste firebaseConfig from lib/firebase.js into this file.');
   const base = `https://www.gstatic.com/firebasejs/${FB_VERSION}`;
@@ -145,7 +151,7 @@ store.ready = (async () => {
   A.onAuthStateChanged(store.auth, u => { store.user = u && !u.isAnonymous ? u : null; renderAccount(); });
   store.fs = fs;
   store.db = fs.getFirestore(app);
-  store.col = fs.collection(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', COLLECTION_NAME);
+  store.col = pfcCol(COLLECTION_NAME);
 })();
 store.ready.then(
   () => { $('conn').className = 'conn ok'; $('connText').textContent = `Firebase · ${COLLECTION_NAME}`; },
@@ -230,6 +236,7 @@ async function requireUser() { await store.ready; return store.user || signIn();
 const onRecipes = () => { const t = document.getElementById('tab-recipes'); return !!t && !t.classList.contains('hidden'); };
 function renderAccount() {
   const u = store.user;
+  setTimeout(() => { try { renderMove(); } catch (_) {} }, 0);   // admin-only data move in Settings
   const html = u
     ? `<span class="acct-name">Signed in as ${esc(userName(u))}</span><button class="link-btn" data-act="signout" type="button">Sign out</button>`
     : `<button class="link-btn" data-act="signin" type="button">Sign in with Google</button><span class="acct-note">${onRecipes() ? 'to rate, edit, and contribute recipes' : 'to save foods'}</span>`;
@@ -251,7 +258,7 @@ document.addEventListener('click', async e => {
 // so they survive every data refresh. Keys are stable ids: food:<Firebase id>, usda:<USDA id>, off:<barcode>.
 let catOverrides = {};
 let overridesLoaded = null;
-function overridesRef() { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', 'overrides', 'categories'); }
+function overridesRef() { return store.fs.doc(pfcCol('overrides'), 'categories'); }
 function loadOverrides() {
   if (!overridesLoaded) {
     overridesLoaded = (async () => {
@@ -386,7 +393,7 @@ const foodApi = (() => {
 const FASTFOOD_COLLECTION = 'fastfood';
 const fastFoodSource = {
   _all: null,
-  ref(id) { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', FASTFOOD_COLLECTION, id); },
+  ref(id) { return store.fs.doc(pfcCol(FASTFOOD_COLLECTION), id); },
   async list() {
     if (foodApi.on) return foodApi.restaurants();
     await store.ready;
@@ -403,7 +410,7 @@ const fastFoodSource = {
   async all() {
     if (!this._all) this._all = (async () => {
       await store.ready;
-      const snap = await store.fs.getDocs(store.fs.collection(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', FASTFOOD_COLLECTION));
+      const snap = await store.fs.getDocs(pfcCol(FASTFOOD_COLLECTION));
       return snap.docs.filter(d => d.id !== '_index').map(d => ({ id: d.id, name: d.data().name, items: d.data().items || [] }));
     })();
     this._all.catch(() => { this._all = null; });
@@ -1746,7 +1753,7 @@ function addResultToMap(x) {
   setFoods(); renderCategoryButtons(); updateOpacity(); updateBubbleChart(); updateTable();
   $('chart').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
- 
+
 // a food from a recipe ingredient ({ref, n, v, p, f, c, fb, w, s, so}; values per 100 g, or per serving when so): open the map with it picked
 async function showFoodOnMap(fd) {
   showTab('map', true);
@@ -1771,7 +1778,7 @@ async function showFoodOnMap(fd) {
     category: cat, sq: so ? null : (fd.w || null), portion: so ? '1 serving' : (fd.w ? fd.s : '100 g'), servingOnly: so,
     per100: { p: +fd.p || 0, f: +fd.f || 0, c: +fd.c || 0, fbr: Math.min(+fd.fb || 0, +fd.c || 0) } });
 }
- 
+
 // =====================================================================
 // Settings (gear button)
 // =====================================================================
@@ -1825,10 +1832,103 @@ $('settingsDone').addEventListener('click', closeSettings);
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSettings(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.classList.contains('hidden')) closeSettings(); });
 applyGuideline();
- 
+
 // ---------- shared with recipes.js (the Recipes tab, loaded after this file) ----------
+// =====================================================================
+// Admin: one-time move of the PFC data from public/data/<collection> to public/data/pfc/app/<collection>
+// (Settings > Move data; shown to admins only). Copy first, then check, then delete the old copies.
+// =====================================================================
+const move = { checked: false, armed: false, busy: false };
+function renderMove() {
+  const box = $('pfcMove');
+  if (!box) return;
+  const admin = isAdmin(store.user);
+  box.classList.toggle('hidden', !admin);
+  $('pfcMoveDelete').disabled = !move.checked || move.busy;
+  $('pfcMoveCopy').disabled = move.busy;
+  $('pfcMoveDelete').textContent = move.armed ? 'Tap again to delete the old copies' : 'Delete old copies';
+}
+function moveLog(line, reset = false) { const el = $('pfcMoveLog'); el.classList.remove('hidden'); el.textContent = (reset ? '' : el.textContent) + line + '\n'; el.scrollTop = el.scrollHeight; }
+const sameData = (a, b) => JSON.stringify(a, Object.keys(a).sort()) === JSON.stringify(b, Object.keys(b).sort());
+// copies every document; a document already in the new place is overwritten only if it is not already the same
+async function moveCopy() {
+  const fs = store.fs;
+  let total = 0;
+  for (const name of PFC_COLLECTIONS) {
+    const old = await fs.getDocs(pfcCol(name, true));
+    const cur = new Map((await fs.getDocs(pfcCol(name))).docs.map(d => [d.id, d.data()]));
+    let batch = fs.writeBatch(store.db), ops = 0, bytes = 0, copied = 0;
+    const flush = async () => { if (ops) await batch.commit(); batch = fs.writeBatch(store.db); ops = 0; bytes = 0; };
+    for (const d of old.docs) {
+      const data = d.data();
+      if (cur.has(d.id) && sameData(cur.get(d.id), data)) continue;
+      const size = JSON.stringify(data).length;
+      if (ops >= 400 || bytes + size > 4e6) await flush();
+      batch.set(fs.doc(pfcCol(name), d.id), data); ops++; bytes += size; copied++;
+    }
+    await flush();
+    total += copied;
+    moveLog(`${name}: ${old.size} old, ${copied} copied`);
+  }
+  return total;
+}
+// every old document must be in the new place with the same contents
+async function moveCheck() {
+  const fs = store.fs;
+  let ok = true, oldTotal = 0;
+  for (const name of PFC_COLLECTIONS) {
+    const [old, cur] = await Promise.all([fs.getDocs(pfcCol(name, true)), fs.getDocs(pfcCol(name))]);
+    const now = new Map(cur.docs.map(d => [d.id, d.data()]));
+    const missing = old.docs.filter(d => !now.has(d.id) || !sameData(now.get(d.id), d.data()));
+    oldTotal += old.size;
+    if (missing.length) ok = false;
+    moveLog(`${missing.length ? '✗' : '✓'} ${name}: ${old.size} old, ${cur.size} in pfc/${missing.length ? `, ${missing.length} missing or different` : ''}`);
+  }
+  return { ok, oldTotal };
+}
+async function moveDelete() {
+  const fs = store.fs;
+  for (const name of PFC_COLLECTIONS) {
+    const old = await fs.getDocs(pfcCol(name, true));
+    for (let i = 0; i < old.docs.length; i += 400) {
+      const batch = fs.writeBatch(store.db);
+      old.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+      await batch.commit();
+    }
+    moveLog(`${name}: ${old.size} old documents deleted`);
+  }
+}
+async function moveRun(fn) {
+  if (move.busy) return;
+  move.busy = true; renderMove();
+  try { await store.ready; if (!isAdmin(store.user)) throw new Error('Sign in as an admin first.'); await fn(); }
+  catch (err) { console.error(err); moveLog('Stopped: ' + err.message + (/permission/i.test(err.message) ? ' (are the new firestore.rules published?)' : '')); }
+  finally { move.busy = false; renderMove(); }
+}
+$('pfcMoveCopy').addEventListener('click', () => moveRun(async () => {
+  move.checked = false; move.armed = false;
+  moveLog('Copying to public/data/pfc/app/…', true);
+  await moveCopy();
+  moveLog('Checking…');
+  const r = await moveCheck();
+  move.checked = r.ok;
+  moveLog(r.ok ? (r.oldTotal ? 'All copied and checked. Look around the app; when everything is there, delete the old copies.' : 'Nothing left in the old place. The move is done.') : 'Some documents did not copy. Tap Copy again.');
+}));
+$('pfcMoveDelete').addEventListener('click', () => {
+  if (!move.armed) { move.armed = true; renderMove(); setTimeout(() => { move.armed = false; renderMove(); }, 6000); return; }
+  move.armed = false;
+  moveRun(async () => {
+    moveLog('Checking again before deleting…', true);
+    const r = await moveCheck();
+    if (!r.ok) { move.checked = false; moveLog('Not deleted: something is missing in pfc/. Tap Copy again.'); return; }
+    await moveDelete();
+    move.checked = false;
+    moveLog('Old copies deleted. The move is done.');
+  });
+});
+ 
 window.PFC = {
-  FIREBASE_CONFIG, store, foodApi, MACRO, CATEGORY_COLORS,
+  FIREBASE_CONFIG, store, pfcCol, foodApi, MACRO, CATEGORY_COLORS,
   esc, num, toast, statusHtml, carbZone, macroSplit, drawDonut, guideline, brandInName, shownName, vendorOf, itemUrl,
   isAdmin, userName, requireUser, signIn, showTab,
   ensureFoodsLoaded, ensureUSDA, baseFoods: () => baseFoods, restaurants: () => fastFoodSource.list(),

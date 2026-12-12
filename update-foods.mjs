@@ -852,7 +852,7 @@ function makeShards(hay) {
 }
 const bigShards = shards => Object.fromEntries([...shards].filter(([, ids]) => ids.size > CF_SHARD_MAX).map(([k, ids]) => [k, ids.size]).sort());
 // Recipes tab files: r/s/<key>.json search pieces (short rows), r/d/<n>.json full recipes (RX_BUCKET per file, by id), r/picks.json
-const RX_BUCKET = 40, RX_PICKS = 240;
+const RX_BUCKET = 40, RX_PICKS = 240, RX_KETO = 1200;
 function recipeFiles(recipes, files) {
   const imgs = recipes.map(r => r.img).filter(Boolean);
   let base = imgs[0] || '';
@@ -861,7 +861,7 @@ function recipeFiles(recipes, files) {
   const im = u => u && base && u.startsWith(base) ? u.slice(base.length) : u;
   const per = (r, k) => r1(r.st[k] / r.sv);
   const words = a => (a || []).join(' ');
-  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v, ...(r.al ? { al: r.al } : {}),
+  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v, ...(r.al ? { al: r.al } : {}), ...(r.kt ? { kt: 1 } : {}),
     h: [words(r.cu), words(r.dt)].join(' ').trim() });   // not meal type: "lunch/dinner" is on most recipes and made one huge search piece
   const rows = recipes.map(short);
   const { shards, split } = makeShards(recipes.map((r, i) => r.n + ' ' + rows[i].h));
@@ -876,13 +876,24 @@ function recipeFiles(recipes, files) {
   const picks = [], lists = [...byDish.values()];
   for (let i = 0; picks.length < RX_PICKS && lists.some(l => l.length > i); i++) for (const l of lists) if (l[i] && picks.length < RX_PICKS) picks.push(l[i]);
   files.set('r/picks.json', '[' + picks.map(x => JSON.stringify(x)).join(',\n') + ']');
+  // keto list for the Keto filter's first screen: Keto-Friendly recipes, confirmed ones with a photo first, mixed across dish types
+  const ketoAll = rows.filter(x => x.kt);
+  const kRank = x => (x.v === 'ok' ? 0 : 2) + (x.im ? 0 : 1);
+  const kByDish = new Map();
+  for (const x of [...ketoAll].sort((a, b) => kRank(a) - kRank(b) || carbPctOf(a) - carbPctOf(b))) { const d = kRank(x) + ':' + ((recipes[x.i].dt || [])[0] || 'other'); (kByDish.get(d) || kByDish.set(d, []).get(d)).push(x); }
+  const keto = [];
+  for (const rk of [0, 1, 2, 3]) {
+    const lists = [...kByDish.entries()].filter(e => e[0].startsWith(rk + ':')).map(e => e[1]);
+    for (let i = 0; keto.length < RX_KETO && lists.some(l => l.length > i); i++) for (const l of lists) if (l[i] && keto.length < RX_KETO) keto.push(l[i]);
+  }
+  files.set('r/keto.json', '[' + keto.map(x => JSON.stringify(x)).join(',\n') + ']');
   const count = { ok: 0, check: 0, partial: 0 };
   for (const r of recipes) count[r.v] = (count[r.v] || 0) + 1;
   // recipe sources for the Source menu, most recipes first
   const bySrc = new Map();
   for (const r of recipes) if (r.src) bySrc.set(r.src, (bySrc.get(r.src) || 0) + 1);
   const sources = [...bySrc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60);
-  return { count: recipes.length, bucket: RX_BUCKET, imgBase: base, split, big: bigShards(shards), verified: count, picks: picks.length, sources };
+  return { count: recipes.length, bucket: RX_BUCKET, imgBase: base, split, big: bigShards(shards), verified: count, picks: picks.length, keto: ketoAll.length, ketoList: keto.length, sources };
 }
 async function buildCloudflare(opt) {
   const W = await readFoodsJs(opt.foods);
@@ -1408,6 +1419,8 @@ function rxRecipe(row, idx, unmatched) {
   // alcohol: 1 = a drink (dish type drinks/cocktail), 2 = made with alcohol (often cooked), 3 = only a trace (extracts, "non-alcoholic" drinks, kombucha)
   const alc = [name, ...ing.flatMap(it => [it.t, it.m])].map(t => t && alcoholInfo(t)).filter(Boolean);
   if (alc.length) out.al = alc.every(a => a.trace) ? 3 : /drink|cocktail|beverage/i.test(out.dt.join(' ')) ? 1 : 2;
+  // keto: the dataset's own "Keto-Friendly" health label (Edamam: at most 7 g net carbs per serving)
+  if (out.hl.some(l => /^keto/i.test(l))) out.kt = 1;
   return out;
 }
 
@@ -1501,7 +1514,7 @@ async function syncFirebase(configFile, ff) {
   // long polling instead of gRPC under Node (gRPC can fail with "Write stream exhausted" on many writes)
   let db;
   try { db = fb.fs.initializeFirestore(app, { experimentalForceLongPolling: true, useFetchStreams: false }); } catch { db = fb.fs.getFirestore(app); }
-  const col = fb.fs.collection(db, 'artifacts', config.appId, 'public', 'data', 'fastfood');
+  const col = fb.fs.collection(db, 'artifacts', config.appId, 'public', 'data', 'pfc', 'app', 'fastfood');   // same place as PFC_PATH in foods_config.js
   let written = 0, same = 0;
   for (const r of ff.restaurants) {
     const ref = fb.fs.doc(col, r.id);
