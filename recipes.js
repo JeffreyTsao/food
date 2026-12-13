@@ -23,7 +23,7 @@ const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 const col = name => P.pfcCol(name);   // artifacts/<appId>/public/data/pfc/app/<name>
 const STOP = new Set(['and', 'with', 'without', 'or', 'of', 'in', 'the', 'to', 'from', 'for', 'made', 'added', 'not', 'no', 'oz', 'fl', 'ns', 'nfs']);
 const MAX_PHOTOS = 6, MAX_INGREDIENTS = 100, MAX_STEPS = 100, MAX_EQUIPMENT = 50;
- 
+ 
 // carbs as % of calories (total carbs), the same check as the other tabs
 function split(p, f, c) {
   const kcal = p * 4 + f * 9 + c * 4;
@@ -31,7 +31,7 @@ function split(p, f, c) {
   return { kcal, pp: pct(p * 4), fp: pct(f * 9), cp: pct(c * 4) };
 }
 const zoneOf = cp => P.carbZone(cp);
- 
+ 
 // =====================================================================
 // Data: dataset recipes (Cloudflare)
 // =====================================================================
@@ -117,7 +117,7 @@ async function dsRecipe(id) {
   const list = await P.foodApi.get(`r/d/${Math.floor(id / info.bucket)}.json`);
   return (list || []).find(r => r.id === id) || null;
 }
- 
+ 
 // =====================================================================
 // Data: recipes added in the app (Firestore)
 // =====================================================================
@@ -197,7 +197,7 @@ async function vote(key, want) {
 }
 const HEART = on => on ? '♥' : '♡';
 const THUMB_DOWN = '<svg class="rx-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.5l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9z"/></svg>';
- 
+ 
 // alcohol words in a recipe (dataset record or community doc): from its name and each ingredient's text and matched food
 // alcohol in a recipe: { kind: 'drink' | 'dish' (made with alcohol, often cooked) | 'trace', words } or null
 const AL_KINDS = { 1: 'drink', 2: 'dish', 3: 'trace' };
@@ -216,7 +216,7 @@ function ingAlcTag(...texts) {
   return a ? P.alcBadge(a.trace ? 'trace' : 'drink') : '';
 }
 const alcWarn = a => a ? P.alcLine(a.kind, a.words) : '';
- 
+ 
 // one shape for cards and the detail view
 function fromCommunity(d) {
   const t = sumRows(d.ingredients), sv = Math.max(1, num(d.servings) || 1);
@@ -226,7 +226,7 @@ function fromCommunity(d) {
 function fromShort(info, r) {
   return { key: String(r.i), kind: 'd', id: r.i, kt: !!r.kt, n: r.n, s: r.s, img: imgOf(info, r.im), sv: r.sv, p: r.p, f: r.f, c: r.c, fb: r.fb, v: r.v, rank: r.rank, al: alcOfShort(r) || (P.alcoholInfo(r.n) ? (P.alcoholInfo(r.n).trace ? 'trace' : 'dish') : null) };
 }
- 
+ 
 // =====================================================================
 // List
 // =====================================================================
@@ -372,7 +372,7 @@ $('rxList').addEventListener('click', e => {
   const b = e.target.closest('[data-open]');
   if (b) openRecipe(b.dataset.open, true);
 });
- 
+ 
 // =====================================================================
 // Detail
 // =====================================================================
@@ -417,7 +417,7 @@ function closeRecipe(fromHistory = false) {
 }
 $('rxDetailClose').addEventListener('click', () => closeRecipe());
 sheet.addEventListener('click', e => { if (e.target === sheet) closeRecipe(); });
- 
+ 
 // total or net carbs (carbs minus fiber) in a recipe's chart; the button shows which one is used, like the map's
 let netCarbs = false;
 function macroBlock(p, f, c, fb, sv) {
@@ -478,7 +478,7 @@ function renderDetail() {
     </section>`;
     html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map((it, i) => {
       const k = it.g / 100;
-      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}${ingAlcTag(it.t, it.m)}<span class="rx-match">${it.m ? '→ ' + foodLink(`d:${i}`, it.m) : 'no matching food in the app'}</span>${it.mq ? '<span class="rx-wq">? This match may be the wrong food</span>' : ''}${it.wq ? `<span class="rx-wq">⚠ ${it.g0 != null ? `The recipe data says ${fmt(it.g0)} g; ` : 'Weight looks wrong: '}${esc(it.wq)}${it.g0 != null ? ' (used)' : ''}</span>` : ''}</td>
+      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}${ingAlcTag(it.t, it.m)}<span class="rx-match">${it.m ? '→ ' + (it.r === 'none' ? esc(it.m) : foodLink(`d:${i}`, it.m)) : 'no matching food in the app'}</span>${it.mq ? '<span class="rx-wq">? This match may be the wrong food</span>' : ''}${it.wq ? `<span class="rx-wq">⚠ ${it.g0 != null ? `The recipe data says ${fmt(it.g0)} g; ` : 'Weight looks wrong: '}${esc(it.wq)}${it.g0 != null ? ' (used)' : ''}</span>` : ''}</td>
         <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>`;
     }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     html += `<h3 class="rx-h3">Instructions</h3><p>${src ? `The steps are on the recipe’s own page: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : 'This recipe has no instructions.'}</p>`;
@@ -541,7 +541,7 @@ function rowText(row) {
   return `${fmt(q)} ${row.u} ${name}`;
 }
 const shortName = n => P.shownName(n, '').replace(/,\s*(raw|unprepared)$/i, '');
- 
+ 
 function likeBtn(key, extra = '') {
   const v = myVote(key), n = likeCount(key), d = dislikeCount(key), signed = !!P.store.user;
   return `<p class="rx-likerow">${extra}<button class="rx-like${v === 1 ? ' on' : ''}" type="button" data-act="like" aria-pressed="${v === 1}" title="${signed ? 'Like' : 'Sign in to like'}">${HEART(v === 1)} ${n.toLocaleString()}<span class="rx-vl"> ${v === 1 ? 'Liked' : 'Like'}</span></button>
@@ -609,7 +609,7 @@ function copyOfCommunity(d) {
   const { id: _i, createdBy: _c, createdAt: _a, updatedBy: _b, updatedAt: _u, photos: _p, thumb: _t, ...rest } = d;
   return { ...JSON.parse(JSON.stringify(rest)), photos: [], basedOn: { kind: 'community', id: d.id, n: d.name, u: '' } };
 }
- 
+ 
 // =====================================================================
 // Editor (add or change a recipe; needs a Google sign-in)
 // =====================================================================
@@ -670,7 +670,7 @@ function closeEditor() {
 }
 // Cancel goes back to the recipe the editor was opened from (its address is still in the URL)
 $('rxEdCancel').addEventListener('click', () => { if (!ed.busy) { closeEditor(); syncFromUrl(); } });
- 
+ 
 function renderEditor() {
   renderRows(); renderSteps(); renderEquipment(); renderPhotos(); renderTotals();
 }
@@ -749,7 +749,7 @@ $('rxEdAddRow').addEventListener('click', () => {
   const inputs = $('rxEdRows').querySelectorAll('.ed-food-input'); inputs[inputs.length - 1].focus();
 });
 $('rxEdServings').addEventListener('input', renderTotals);
- 
+ 
 // ---------- food picker (search the app's foods while typing an ingredient) ----------
 const picker = $('rxPicker');
 let pick = { i: -1, timer: null, seq: 0, items: [] };
@@ -798,7 +798,7 @@ picker.addEventListener('click', e => {
   if (rowEl && row.food) rowEl.querySelector('.ed-q').focus();
 });
 document.addEventListener('click', e => { if (!picker.classList.contains('hidden') && !e.target.closest('.ed-food')) hidePicker(); });
- 
+ 
 // foods: the app's own list (Firebase), then USDA, Open Food Facts and restaurant menus (Cloudflare, or foods.js)
 async function findFoods(q) {
   const words = norm(q).split(/\s+/).filter(Boolean);
@@ -845,7 +845,7 @@ async function findFoods(q) {
   };
   return out.sort((a, b) => score(b) - score(a)).slice(0, 25);
 }
- 
+ 
 // ---------- steps, equipment ----------
 function renderSteps() {
   $('rxEdSteps').innerHTML = ed.steps.map((s, i) => `<div class="ed-step"><span class="ed-step-n">${i + 1}</span>
@@ -873,7 +873,7 @@ $('rxEdAddEquip').addEventListener('click', () => {
   if (ed.equipment.length >= MAX_EQUIPMENT) return;
   ed.equipment.push({ n: '', u: '' }); renderEquipment(); const t = $('rxEdEquip').querySelectorAll('input[data-k="n"]'); t[t.length - 1].focus();
 });
- 
+ 
 // ---------- photos: shrunk in the browser and kept in Firestore (one document per photo, under 1 MB) ----------
 function renderPhotos() {
   $('rxEdPhotos').innerHTML = ed.photos.map((ph, i) => `<span class="ed-photo"><img src="${esc(ph.data)}" alt=""><button class="icon-x" type="button" data-del-photo="${i}" aria-label="Remove photo">×</button></span>`).join('');
@@ -920,7 +920,7 @@ async function thumbOf(ph) {
   const img = ph.img || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = ph.data; });
   return shrink(img, 360, 38000) || shrink(img, 220, 38000);
 }
- 
+ 
 // ---------- save ----------
 $('rxEdSave').addEventListener('click', async () => {
   if (ed.busy) return;
@@ -981,7 +981,7 @@ $('rxEdSave').addEventListener('click', async () => {
     ed.busy = false; $('rxEdSave').disabled = false; $('rxEdSave').textContent = 'Save';
   }
 });
- 
+ 
 $('rxAdd').addEventListener('click', async () => {
   // shown only when signed in (signing in is the link at the top of the page)
   try { if (!await P.requireUser()) return; } catch (err) { alert(err.message); return; }
@@ -993,7 +993,7 @@ document.addEventListener('keydown', e => {
   if (!edSheet.classList.contains('hidden')) { if (!ed.busy && confirm('Close without saving?')) closeEditor(); return; }
   if (!sheet.classList.contains('hidden')) closeRecipe();
 });
- 
+ 
 // =====================================================================
 // Hooks called by foods_config.js
 // =====================================================================
@@ -1016,4 +1016,4 @@ window.PFC_RECIPES.onAccount();
 // foods_config.js opened the first tab before this file ran
 if (!$('tab-recipes').classList.contains('hidden')) window.PFC_RECIPES.onTab('recipes');
 })();
- 
+ 

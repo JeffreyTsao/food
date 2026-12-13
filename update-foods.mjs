@@ -1065,6 +1065,7 @@ const RX_COOK = new Set(['cooked', 'boiled', 'roasted', 'baked', 'fried', 'grill
 
 // common recipe words -> the app food to use. A value can be one name or a list (the first one in foods.js wins); names are compared
 // without punctuation, and a missing name falls back to a food that has all its words. Names that still find nothing are reported.
+const RX_NONE = 'No protein, fat or carbs (used for colour or aroma)';
 const RX_ALIASES = {
   'salt': 'Salt, table', 'sea salt': 'Salt, table', 'kosher salt': 'Salt, table', 'table salt': 'Salt, table', 'salt and pepper': 'Salt, table', 'coarse salt': 'Salt, table',
   'water': 'Beverages, water, tap, drinking', 'ice': 'Beverages, water, tap, drinking', 'ice water': 'Beverages, water, tap, drinking', 'boiling water': 'Beverages, water, tap, drinking',
@@ -1090,6 +1091,18 @@ const RX_ALIASES = {
   'scallion': 'Onions, spring or scallions (includes tops and bulb), raw', 'green onion': 'Onions, spring or scallions (includes tops and bulb), raw', 'spring onion': 'Onions, spring or scallions (includes tops and bulb), raw',
   'lemon juice': 'Lemon juice, raw', 'lime juice': 'Lime juice, raw', 'baking powder': 'Leavening agents, baking powder, double-acting, sodium aluminum sulfate',
   'baking soda': 'Leavening agents, baking soda', 'bicarbonate of soda': 'Leavening agents, baking soda', 'yeast': "Leavening agents, yeast, baker's, active dry", 'active dry yeast': "Leavening agents, yeast, baker's, active dry",
+  'creme fraiche': ['Cream, sour, cultured', 'Cream, sour, full fat'], 'creme fraiche or sour cream': ['Cream, sour, cultured', 'Cream, sour, full fat'],
+  'food coloring': RX_NONE, 'food colouring': RX_NONE, 'red food coloring': RX_NONE, 'gel food coloring': RX_NONE, 'green food coloring': RX_NONE, 'yellow food coloring': RX_NONE, 'blue food coloring': RX_NONE,
+  'curry leaves': RX_NONE, 'curry leaf': RX_NONE, 'fresh curry leaves': RX_NONE, 'kaffir lime leaves': RX_NONE, 'kaffir lime leaf': RX_NONE, 'makrut lime leaves': RX_NONE, 'lime leaves': RX_NONE,
+  'rose petals': RX_NONE, 'dried rose petals': RX_NONE, 'edible flowers': RX_NONE, 'pandan leaves': RX_NONE, 'banana leaves': RX_NONE, 'banana leaf': RX_NONE, 'bay leaves': RX_NONE, 'bay leaf': RX_NONE,
+  'green chilli': ['Peppers, hot chili, green, raw', 'Peppers, hot chili, green, canned, pods, excluding seeds, solids and liquids'], 'green chillies': ['Peppers, hot chili, green, raw', 'Peppers, hot chili, green, canned, pods, excluding seeds, solids and liquids'],
+  'green chili': ['Peppers, hot chili, green, raw', 'Peppers, hot chili, green, canned, pods, excluding seeds, solids and liquids'], 'green chilies': ['Peppers, hot chili, green, raw', 'Peppers, hot chili, green, canned, pods, excluding seeds, solids and liquids'],
+  'blue curacao': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'curacao': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'triple sec': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'cointreau': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'grand marnier': ['Alcoholic beverage, liqueur, coffee, 53 proof'],
+  'baby back ribs': ['Pork, fresh, backribs, separable lean and fat, raw', 'Pork, fresh, spareribs, separable lean and fat, raw'], 'pork ribs': ['Pork, fresh, spareribs, separable lean and fat, raw'], 'spareribs': ['Pork, fresh, spareribs, separable lean and fat, raw'], 'pork spareribs': ['Pork, fresh, spareribs, separable lean and fat, raw'],
+  'coconut aminos': ['Soy sauce made from soy (tamari)', 'Soy sauce made from hydrolyzed vegetable protein'],
+  'salad leaves': ['Lettuce, green leaf, raw'], 'mixed salad leaves': ['Lettuce, green leaf, raw'], 'mixed salad greens': ['Lettuce, green leaf, raw'], 'salad greens': ['Lettuce, green leaf, raw'], 'mixed greens': ['Lettuce, green leaf, raw'], 'spring mix': ['Lettuce, green leaf, raw'],
+  'pineapple juice': ['Pineapple juice, canned or bottled, unsweetened, without added ascorbic acid'], 'cranberry juice': ['Cranberry juice, unsweetened', 'Cranberry juice cocktail, bottled'], 'pomegranate juice': ['Pomegranate juice, bottled'],
+  'grapefruit juice': ['Grapefruit juice, white, raw', 'Grapefruit juice, pink, raw'], 'grape juice': ['Grape juice, canned or bottled, unsweetened, without added ascorbic acid'], 'apple juice': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid'],
   'vanilla bean': 'Vanilla extract', 'vanilla beans': 'Vanilla extract', 'vanilla pod': 'Vanilla extract', 'vanilla bean paste': 'Vanilla extract',
   'vanilla': 'Vanilla extract', 'vanilla extract': 'Vanilla extract', 'pure vanilla extract': 'Vanilla extract',
   'parmesan': 'Cheese, parmesan, grated', 'parmesan cheese': 'Cheese, parmesan, grated', 'parmigiano-reggiano': 'Cheese, parmesan, grated', 'parmigiano reggiano': 'Cheese, parmesan, grated',
@@ -1247,10 +1260,13 @@ function rxIndex(common, usda) {
   }
   const byTok = new Map();
   for (const r of rows) for (const t of r.toks) (byTok.get(t) || byTok.set(t, []).get(t)).push(r);
+  // aliases can point at RX_NONE: things used for colour or aroma that add no protein, fat or carbs (never found by word matching)
+  byName.set(normText(RX_NONE), { ref: 'none', n: RX_NONE, p: 0, f: 0, c: 0, fb: 0, w: null, s: null, toks: new Set(), head: new Set() });
   // each alias -> the first of its names that is in this foods.js. Names are compared without punctuation, so
   // "Bread crumbs, dry" and "Bread, crumbs, dry" are the same; if none is there, a food whose name has all the words of the first one
   const bySquash = new Map();
   for (const r of rows) { const k = rxSquash(r.n); if (!bySquash.has(k) || r.common) bySquash.set(k, r); }
+  bySquash.set(rxSquash(RX_NONE), byName.get(normText(RX_NONE)));
   const aliasRow = new Map(), missing = [], seen = new Map();
   const resolve = names => {
     for (const n of names) { const r = byName.get(normText(n)) || bySquash.get(rxSquash(n)); if (r) return r; }
@@ -1378,7 +1394,7 @@ function rxDensity(r) {
   return d > 0.03 && d < 2.5 ? d : null;
 }
 // checks one ingredient's weight; returns null when it looks right (or can't be checked), else { exp (grams, or null), why }
-function rxWeightCheck(text, g, r) {
+function rxWeightCheck(text, g, r, sure = true) {
   const a = rxAmount(text);
   if (!a || !a.unit) return null;
   if (RX_MASS_G[a.unit]) {
@@ -1388,18 +1404,33 @@ function rxWeightCheck(text, g, r) {
     return g > 0 && g / exp > 0.6 && g / exp < 1.7 ? null : { exp: r1(exp), why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} is ${r1(exp)} g` };
   }
   const ml = a.q * RX_VOL_ML[a.unit];
-  const d = rxDensity(r);
+  const d = sure ? rxDensity(r) : null;
+  // impossible for any food: lighter than dried herb flakes or heavier than honey
+  const impossible = g < ml * 0.03 || g > ml * 1.8;
   if (d) {
     const exp = ml * d;
     if (exp < 2 && g < 4) return null;
-    return g > 0 && g / exp > 0.4 && g / exp < 2.5 ? null : { exp: r1(exp), why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} of ${r.n} is about ${r1(exp)} g` };
+    // light foods (greens, herbs) vary a lot with how they're packed; dense ones (oil, sugar, rice, flour) don't
+    // (and serving sizes of light foods in the food list are often for a different cut), so those are only checked for impossible weights
+    if (d < 0.5 && !impossible) return null;
+    return !impossible && g > 0 && g / exp > 0.4 && g / exp < 2.5 ? null : { exp: r1(exp), why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} of ${r.n} is about ${r1(exp)} g` };
   }
-  // no density for this food: anything from very light (flakes, herbs) to heavy (honey) is possible
+  // no density for this food (or the match isn't sure): only flag weights no food could have
   if (ml * 1.8 < 2) return null;   // leafy herbs are about 16 g a cup, dried flakes even less
-  return g >= ml * 0.03 && g <= ml * 1.8 ? null : { exp: null, why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} can't weigh ${r1(g)} g` };
+  return !impossible ? null : { exp: null, why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} can't weigh ${r1(g)} g` };
 }
 // recipe lines that add no protein, fat or carbs: leaving them out of the data doesn't change the numbers
 const RX_NO_MACROS = /^(water|salt|pepper|black pepper|white pepper|salt pepper|salt black pepper|cooking spray|nonstick spray|nonstick cooking spray|cubes|ice cubes|baking soda|cream of tartar)?$/;
+// the dataset's food name sometimes drops the form the text gives: "pineapple" for "1 cup pineapple juice", "coconut" for "coconut milk"
+const RX_FORMS = 'juice|leaves|leaf|paste|powder|extract|zest|peel|seeds|oil|sauce|aminos|flakes|petals|kernels|chips|syrup|milk|cream|water|butter|flour|vinegar|wine|liqueur|nectar|concentrate|jam|jelly|puree|stock|broth|sugar|meal|bran|germ';
+function rxFoodFromText(food, text) {
+  if (!food || !text) return food;
+  const f = normText(food), t = normText(text);
+  if (new RegExp('\\b(' + RX_FORMS + ')$').test(f)) return food;
+  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = t.match(new RegExp('\\b' + esc + 's?\\s+(' + RX_FORMS + ')\\b'));
+  return m ? food + ' ' + m[1] : food;
+}
 // a word match must name the ingredient's main food (its last word before any comma): "long grain rice" → "rice"
 const RX_HEAD_SKIP = new Set(['raw', 'fresh', 'dried', 'chopped', 'sliced', 'diced', 'minced', 'cooked', 'large', 'small', 'medium', 'whole', 'ground', 'optional', 'taste', 'divided', 'packed', 'peeled', 'grated', 'shredded', 'frozen', 'canned', 'organic', 'plain', 'unsalted', 'salted', 'to', 'for', 'and', 'or', 'of', 'the', 'a']);
 function rxMatchDoubt(food, m) {
@@ -1481,11 +1512,12 @@ function rxRecipe(row, idx, unmatched) {
   for (const x of ingRaw) {
     if (!x || typeof x !== 'object') continue;
     let g = Math.max(0, rxNum(x.weight) || 0);
-    const text = String(x.text || x.food || '').trim(), food = String(x.food || '').trim();
+    const text = String(x.text || x.food || '').trim(), food = rxFoodFromText(String(x.food || '').trim(), text);
     const m = food ? rxMatch(idx, food) : null;
-    // quality control: weight against the written amount, and the match against the ingredient's main food
-    const wq = rxWeightCheck(text, g, m && m.r);
+    // quality control: the match against the ingredient's main food, and the weight against the written amount
+    // (a weight is only replaced when the match is sure, else a wrong match would give a wrong "fix")
     const mq = rxMatchDoubt(food, m);
+    const wq = rxWeightCheck(text, g, m && m.r, !!m && !mq);
     const it = { t: text, g: r1(g) };
     if (wq) {
       qc.w.push({ t: text, g: r1(g), exp: wq.exp, why: wq.why, rec: name });
@@ -1518,7 +1550,7 @@ function rxRecipe(row, idx, unmatched) {
   const have = new Set(ing.map(it => norm(it.t)));
   const miss = rxList(row.ingredient_lines).map(l => String(l).trim()).filter(l => {
     const n = norm(l);
-    return n && /[a-z]{3}/.test(n) && !/:\s*$/.test(l) && !have.has(n) && !/^(for the|optional|garnish|to serve|serving|equipment|special equipment)\b/.test(n)
+    return n && /[a-z]{3}/.test(n) && !/:\s*$/.test(l) && !have.has(n) && !/^(for the|optional|garnish|to serve|serving|equipment|special equipment)\b/.test(n) && !/\b(recipe follows|see recipe|for serving|to serve|for garnish|parchment|skewers?|foil|toothpicks?|kitchen twine|cheesecloth)\b/.test(n)
       && !RX_NO_MACROS.test(n.replace(/^[\d\s]+/, '').replace(/\b(cups?|tablespoons?|teaspoons?|tbsp|tsp|pinch|dash|a|of|cold|warm|hot|boiling|ice|filtered|fine|coarse|freshly|ground|kosher|sea|to taste|as needed|plus more|for|the|and)\b/g, ' ').replace(/\s+/g, ' ').trim());
   });
   const wBad = ing.some(it => it.wq), mBad = wAll > 0 && qcM / wAll > 0.1;
