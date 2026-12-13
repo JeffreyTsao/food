@@ -103,7 +103,8 @@ function parseArgs(argv) {
     fastfood: true, off: false, offCountry: 'united-states', offMax: 10000, offFull: false,
     offPool: path.join(HERE, 'off-pool.json'), usda: false, usdaDir: path.join(HERE, 'usda-cache'), usdaFoundation: null, usdaKey: 'DEMO_KEY',
     cloudflare: false, deploy: true, cfDir: path.join(HERE, 'cloudflare'), localDir: path.join(HERE, 'local-foods'),
-    recipes: false, recipesDir: path.join(HERE, 'recipes-cache'), recipesFile: null, recipesOut: path.join(HERE, 'recipes.json.gz'), recipesMax: Infinity };
+    recipes: false, recipesDir: path.join(HERE, 'recipes-cache'), recipesFile: null, recipesOut: path.join(HERE, 'recipes.json.gz'), recipesMax: Infinity,
+    linkCheck: true, linkCache: path.join(HERE, 'recipes-links.json') };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === '--only') o.only = v().split(',').map(s => s.trim()).filter(Boolean);
@@ -128,6 +129,7 @@ function parseArgs(argv) {
     else if (a === '--recipes') o.recipes = true;
     else if (a === '--recipes-file') { o.recipes = true; o.recipesFile = path.resolve(v()); }
     else if (a === '--recipes-max') o.recipesMax = Math.max(1, +v());
+    else if (a === '--no-link-check') o.linkCheck = false;
     else if (a === '--usda-dir') o.usdaDir = path.resolve(v());
     else if (a === '--usda-foundation') o.usdaFoundation = path.basename(v());
     else if (a === '--usda-key') o.usdaKey = v();
@@ -859,25 +861,28 @@ function recipeFiles(recipes, files) {
   for (const u of imgs) { let i = 0; while (i < base.length && base[i] === u[i]) i++; base = base.slice(0, i); if (!base) break; }
   base = base.slice(0, base.lastIndexOf('/') + 1);
   const im = u => u && base && u.startsWith(base) ? u.slice(base.length) : u;
-  const per = (r, k) => r1(r.st[k] / r.sv);
+  // recipes whose weights we corrected show the ingredient total: the recipe's own numbers came from the wrong weights
+  const nut = r => r.fx ? r.cm : r.st;
+  const per = (r, k) => r1(nut(r)[k] / r.sv);
   const words = a => (a || []).join(' ');
-  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(r.st.k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v, ...(r.al ? { al: r.al } : {}), ...(r.kt ? { kt: 1 } : {}),
+  const short = r => ({ i: r.id, n: r.n, s: r.src, im: im(r.img), sv: r.sv, k: Math.round(nut(r).k / r.sv), p: per(r, 'p'), f: per(r, 'f'), c: per(r, 'c'), fb: per(r, 'fb'), v: r.v, ...(r.al ? { al: r.al } : {}), ...(r.kt ? { kt: 1 } : {}),
     h: [words(r.cu), words(r.dt)].join(' ').trim() });   // not meal type: "lunch/dinner" is on most recipes and made one huge search piece
   const rows = recipes.map(short);
-  const { shards, split } = makeShards(recipes.map((r, i) => r.n + ' ' + rows[i].h));
+  // recipes whose page is gone stay in the r/d files (recipe numbers must not shift) but are left out of search and the lists
+  const { shards, split } = makeShards(recipes.map((r, i) => r.dead ? '' : r.n + ' ' + rows[i].h));
   for (const [k, ids] of shards) files.set(`r/s/${k}.json`, '[' + [...ids].sort((a, b) => a - b).map(i => JSON.stringify(rows[i])).join(',\n') + ']');
   for (let b = 0; b * RX_BUCKET < recipes.length; b++)
     files.set(`r/d/${b}.json`, '[' + recipes.slice(b * RX_BUCKET, (b + 1) * RX_BUCKET).map(r => JSON.stringify({ ...r, img: im(r.img) })).join(',\n') + ']');
   // picks for the tab's first screen: verified, low in carbs, with a photo, a real meal; mixed across dish types
   const carbPctOf = x => { const t = x.p * 4 + x.f * 9 + x.c * 4; return t > 0 ? x.c * 4 / t * 100 : 100; };
-  const good = rows.filter(x => x.v === 'ok' && x.im && x.k >= 150 && carbPctOf(x) <= 20).sort((a, b) => carbPctOf(a) - carbPctOf(b));
+  const good = rows.filter(x => !recipes[x.i].dead && x.v === 'ok' && x.im && x.k >= 150 && carbPctOf(x) <= 20).sort((a, b) => carbPctOf(a) - carbPctOf(b));
   const byDish = new Map();
   for (const x of good) { const d = (recipes[x.i].dt || [])[0] || 'other'; (byDish.get(d) || byDish.set(d, []).get(d)).push(x); }
   const picks = [], lists = [...byDish.values()];
   for (let i = 0; picks.length < RX_PICKS && lists.some(l => l.length > i); i++) for (const l of lists) if (l[i] && picks.length < RX_PICKS) picks.push(l[i]);
   files.set('r/picks.json', '[' + picks.map(x => JSON.stringify(x)).join(',\n') + ']');
   // keto list for the Keto filter's first screen: Keto-Friendly recipes, confirmed ones with a photo first, mixed across dish types
-  const ketoAll = rows.filter(x => x.kt);
+  const ketoAll = rows.filter(x => x.kt && !recipes[x.i].dead);
   const kRank = x => (x.v === 'ok' ? 0 : 2) + (x.im ? 0 : 1);
   const kByDish = new Map();
   for (const x of [...ketoAll].sort((a, b) => kRank(a) - kRank(b) || carbPctOf(a) - carbPctOf(b))) { const d = kRank(x) + ':' + ((recipes[x.i].dt || [])[0] || 'other'); (kByDish.get(d) || kByDish.set(d, []).get(d)).push(x); }
@@ -888,7 +893,7 @@ function recipeFiles(recipes, files) {
   }
   files.set('r/keto.json', '[' + keto.map(x => JSON.stringify(x)).join(',\n') + ']');
   const count = { ok: 0, check: 0, partial: 0 };
-  for (const r of recipes) count[r.v] = (count[r.v] || 0) + 1;
+  for (const r of recipes) if (!r.dead) count[r.v] = (count[r.v] || 0) + 1;
   // recipe sources for the Source menu, most recipes first
   const bySrc = new Map();
   for (const r of recipes) if (r.src) bySrc.set(r.src, (bySrc.get(r.src) || 0) + 1);
@@ -1085,6 +1090,7 @@ const RX_ALIASES = {
   'scallion': 'Onions, spring or scallions (includes tops and bulb), raw', 'green onion': 'Onions, spring or scallions (includes tops and bulb), raw', 'spring onion': 'Onions, spring or scallions (includes tops and bulb), raw',
   'lemon juice': 'Lemon juice, raw', 'lime juice': 'Lime juice, raw', 'baking powder': 'Leavening agents, baking powder, double-acting, sodium aluminum sulfate',
   'baking soda': 'Leavening agents, baking soda', 'bicarbonate of soda': 'Leavening agents, baking soda', 'yeast': "Leavening agents, yeast, baker's, active dry", 'active dry yeast': "Leavening agents, yeast, baker's, active dry",
+  'vanilla bean': 'Vanilla extract', 'vanilla beans': 'Vanilla extract', 'vanilla pod': 'Vanilla extract', 'vanilla bean paste': 'Vanilla extract',
   'vanilla': 'Vanilla extract', 'vanilla extract': 'Vanilla extract', 'pure vanilla extract': 'Vanilla extract',
   'parmesan': 'Cheese, parmesan, grated', 'parmesan cheese': 'Cheese, parmesan, grated', 'parmigiano-reggiano': 'Cheese, parmesan, grated', 'parmigiano reggiano': 'Cheese, parmesan, grated',
   'soy sauce': 'Soy sauce made from soy and wheat (shoyu)', 'tamari': 'Soy sauce made from soy (tamari)', 'mayonnaise': 'Mayonnaise, regular', 'mayo': 'Mayonnaise, regular',
@@ -1196,6 +1202,7 @@ Object.assign(RX_ALIASES, {
   'lentils': 'Lentils, dry', 'red lentils': ['Lentils, pink or red, raw', 'Lentils, dry'],
   'instant noodles': 'Soup, ramen noodle, any flavor, dry', 'instant noodle': 'Soup, ramen noodle, any flavor, dry', 'instant ramen': 'Soup, ramen noodle, any flavor, dry',
   'ramen noodles': 'Soup, ramen noodle, any flavor, dry', 'ramen': 'Soup, ramen noodle, any flavor, dry', 'cup noodles': 'Soup, ramen noodle, any flavor, dry', 'packaged ramen noodles': 'Soup, ramen noodle, any flavor, dry',
+  'long grain rice': 'Rice, white, long grain, unenriched, raw', 'long grain white rice': 'Rice, white, long grain, unenriched, raw', 'long-grain white rice': 'Rice, white, long grain, unenriched, raw',
   'chow mein noodles': 'Noodles, chinese, chow mein', 'soba noodles': 'Noodles, japanese, soba, dry', 'soba': 'Noodles, japanese, soba, dry',
   // second batch
   'breadcrumb': BREADCRUMBS, 'chipotle': RED_CHILI, 'chipotle peppers in adobo': RED_CHILI, 'chipotle chiles in adobo': RED_CHILI, 'chipotles in adobo': RED_CHILI, 'chipotle chile in adobo': RED_CHILI, 'chipotle pepper in adobo': RED_CHILI, 'chipotle in adobo': RED_CHILI,
@@ -1272,6 +1279,8 @@ function rxClean(food) {
 // a flavour is not the food: "instant noodles, chicken flavoured with flavour sachets" is noodles, "vanilla-flavored yogurt" is yogurt
 function rxStripFlavour(s) {
   const t = s
+    // the container is not the food: "packets instant noodles", "2 cans of tuna", "a jar of salsa"
+    .replace(/^((\d+|a|an|one|two|three|four)\s+)?(packets?|packages?|pkgs?|packs?|cans?|jars?|bags?|box(es)?|bottles?|sachets?|pouch(es)?|cartons?|tins?|tubs?|containers?|envelopes?)\s+(of\s+)?/, '')
     .replace(/\b(with |and )?(the |its )?(flavou?r(ing)?|seasoning|sauce|soup) (sachets?|packets?|packs?|pouch(es)?)\b/g, ' ')
     .replace(/\bflavou?r(ed|s)? with [a-z' -]+?(?=,|$)/g, ' ')
     .replace(/\b([a-z']+)[- ]flavou?r(ed|s)? (bouillon|broth|stock|base|soup)\b/g, '$1 $3')
@@ -1317,6 +1326,89 @@ function rxMatch(idx, food) {
   }
   if (!best || bestScore < 6) return null;
   return { r: best, how: 'words', score: +bestScore.toFixed(1) };
+}
+
+// ---------------------------------------------------------------- recipe quality control
+// The dataset's own nutrition was worked out from the same ingredient weights we read, so a wrong weight ("2 cups rice" = 0.4 g)
+// makes both sides wrong together and the recipe would still "add up". So every weight is checked against the amount written in
+// the ingredient's text (cups, spoons, ounces, grams…), and every word match is checked to name the ingredient's main food.
+const RX_VOL_ML = { cup: 236.6, tbsp: 14.79, tsp: 4.93, floz: 29.57, ml: 1, l: 1000, pint: 473.2, quart: 946.4, gallon: 3785 };
+const RX_MASS_G = { g: 1, kg: 1000, mg: 0.001, oz: 28.35, lb: 453.6 };
+const RX_UNITS = [
+  [/^(cups?|c\.)(?![a-z])/i, 'cup'], [/^c\b/, 'cup'], [/^(tablespoons?|tbsps?|tbls?|tbl)(?![a-z])/i, 'tbsp'], [/^T\b/, 'tbsp'], [/^(teaspoons?|tsps?)(?![a-z])/i, 'tsp'], [/^t\b/, 'tsp'],
+  [/^(fluid ounces?|fl\.? ?oz)(?![a-z])/i, 'floz'], [/^(milliliters?|millilitres?|ml)(?![a-z])/i, 'ml'], [/^(liters?|litres?|l)(?![a-z])/i, 'l'],
+  [/^(pints?|pt)(?![a-z])/i, 'pint'], [/^(quarts?|qt)(?![a-z])/i, 'quart'], [/^(gallons?|gal)(?![a-z])/i, 'gallon'],
+  [/^(grams?|gr?)(?![a-z])/i, 'g'], [/^(kilograms?|kilos?|kg)(?![a-z])/i, 'kg'], [/^(milligrams?|mg)(?![a-z])/i, 'mg'],
+  [/^(ounces?|oz)(?![a-z])/i, 'oz'], [/^(pounds?|lbs?)(?![a-z])/i, 'lb'],
+];
+const RX_FRAC = { '½': 0.5, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 0.25, '¾': 0.75, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875, '⅕': 0.2 };
+// "2 cups rice", "1 1/2 tbsp oil", "½ cup sugar", "2-3 tablespoons butter", "1 (14 oz) can" (the can's size is not used) → { q, unit }
+function rxAmount(text) {
+  let s = String(text || '').trim().replace(/^[*•·\-–—+>\s]+/, '').replace(/[½⅓⅔¼¾⅛⅜⅝⅞⅕]/g, m => ' ' + RX_FRAC[m]).replace(/^\s+/, '').replace(/(\d)\s+(0\.\d+)/, (m, a, b) => String(+a + +b));
+  const num = '(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?)';
+  const m = s.match(new RegExp('^' + num + '(?:\\s*(?:-|to|or)\\s*' + num + ')?\\s*'));
+  if (!m) return null;
+  const val = t => t.includes('/') ? t.split(/\s+/).reduce((a, x) => a + (x.includes('/') ? +x.split('/')[0] / +x.split('/')[1] : +x), 0) : +t;
+  const q = m[2] ? (val(m[1]) + val(m[2])) / 2 : val(m[1]);
+  if (!(q > 0) || q > 10000) return null;
+  const rest = s.slice(m[0].length).replace(/^(heaping|heaped|level|scant|generous|large|small|medium)\s+/i, '');
+  if (/^\(/.test(rest)) return { q, unit: null };      // "1 (14 oz) can": a count of packages
+  for (const [re, unit] of RX_UNITS) {
+    const um = rest.match(re);
+    if (!um) continue;
+    // "1 cup plus 2 tablespoons flour": add the second amount (the dataset keeps only one of them)
+    const more = rest.slice(um[0].length).match(/^\.?\s*(?:plus|\+|and)\s+(.*)$/i);
+    const b = more && rxAmount(more[1]);
+    const toMl = (n, u) => RX_VOL_ML[u] ? n * RX_VOL_ML[u] : null, toG = (n, u) => RX_MASS_G[u] ? n * RX_MASS_G[u] : null;
+    if (b && b.unit) {
+      if (toMl(1, unit) && toMl(1, b.unit)) return { q: q + toMl(b.q, b.unit) / RX_VOL_ML[unit], unit };
+      if (toG(1, unit) && toG(1, b.unit)) return { q: q + toG(b.q, b.unit) / RX_MASS_G[unit], unit };
+    }
+    return { q, unit };
+  }
+  return { q, unit: null };
+}
+const rxQ = q => String(Math.round(q * 100) / 100);
+// grams per ml for a food, from its serving line ("1 cup" = 240 g, "1 tbsp" = 14 g); null when the serving is not a volume
+function rxDensity(r) {
+  if (!r || !r.w || !r.s) return null;
+  const a = rxAmount(r.s);
+  if (!a || !RX_VOL_ML[a.unit]) return null;
+  const d = r.w / (a.q * RX_VOL_ML[a.unit]);
+  return d > 0.03 && d < 2.5 ? d : null;
+}
+// checks one ingredient's weight; returns null when it looks right (or can't be checked), else { exp (grams, or null), why }
+function rxWeightCheck(text, g, r) {
+  const a = rxAmount(text);
+  if (!a || !a.unit) return null;
+  if (RX_MASS_G[a.unit]) {
+    const exp = a.q * RX_MASS_G[a.unit];
+    if (a.unit === 'oz') { const d = rxDensity(r); if (d && Math.abs(Math.log(g / (a.q * RX_VOL_ML.floz * d))) < Math.log(1.5)) return null; }  // "8 oz milk" may mean fluid ounces
+    if (exp < 1 && g < 2) return null;
+    return g > 0 && g / exp > 0.6 && g / exp < 1.7 ? null : { exp: r1(exp), why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} is ${r1(exp)} g` };
+  }
+  const ml = a.q * RX_VOL_ML[a.unit];
+  const d = rxDensity(r);
+  if (d) {
+    const exp = ml * d;
+    if (exp < 2 && g < 4) return null;
+    return g > 0 && g / exp > 0.4 && g / exp < 2.5 ? null : { exp: r1(exp), why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} of ${r.n} is about ${r1(exp)} g` };
+  }
+  // no density for this food: anything from very light (flakes, herbs) to heavy (honey) is possible
+  if (ml * 1.8 < 2) return null;   // leafy herbs are about 16 g a cup, dried flakes even less
+  return g >= ml * 0.03 && g <= ml * 1.8 ? null : { exp: null, why: `${rxQ(a.q)} ${a.q === 1 || !/^(cup|pint|quart|gallon)$/.test(a.unit) ? a.unit : a.unit + 's'} can't weigh ${r1(g)} g` };
+}
+// recipe lines that add no protein, fat or carbs: leaving them out of the data doesn't change the numbers
+const RX_NO_MACROS = /^(water|salt|pepper|black pepper|white pepper|salt pepper|salt black pepper|cooking spray|nonstick spray|nonstick cooking spray|cubes|ice cubes|baking soda|cream of tartar)?$/;
+// a word match must name the ingredient's main food (its last word before any comma): "long grain rice" → "rice"
+const RX_HEAD_SKIP = new Set(['raw', 'fresh', 'dried', 'chopped', 'sliced', 'diced', 'minced', 'cooked', 'large', 'small', 'medium', 'whole', 'ground', 'optional', 'taste', 'divided', 'packed', 'peeled', 'grated', 'shredded', 'frozen', 'canned', 'organic', 'plain', 'unsalted', 'salted', 'to', 'for', 'and', 'or', 'of', 'the', 'a']);
+function rxMatchDoubt(food, m) {
+  if (!m || m.how !== 'words') return null;
+  const words = rxWords(rxStripFlavour(rxClean(food)).split(',')[0]).filter(w => !RX_HEAD_SKIP.has(w) && !/^\d/.test(w));
+  const head = words[words.length - 1];
+  if (!head) return null;
+  const toks = m.r.toks || new Set(rxWords(m.r.n));
+  return toks.has(head) ? null : `“${food}” matched “${m.r.n}”, which doesn't name ${head}`;
 }
 
 // how far the ingredients' total may be from the recipe's own numbers, per serving: the larger of 3 g and 25 %
@@ -1384,13 +1476,26 @@ function rxRecipe(row, idx, unmatched) {
   if (stated.p == null || stated.f == null || stated.c == null) return null;
   const sv = Math.max(1, rxNum(row.servings) || 1);
   const ing = [], cm = { p: 0, f: 0, c: 0, fb: 0 };
-  let wAll = 0, wHit = 0;
+  let wAll = 0, wHit = 0, qcW = 0, qcM = 0;
+  const qc = rxRecipe.qc || (rxRecipe.qc = { w: [], m: [], recipes: 0, wRecipes: 0, mRecipes: 0 });
   for (const x of ingRaw) {
     if (!x || typeof x !== 'object') continue;
-    const g = Math.max(0, rxNum(x.weight) || 0), text = String(x.text || x.food || '').trim(), food = String(x.food || '').trim();
+    let g = Math.max(0, rxNum(x.weight) || 0);
+    const text = String(x.text || x.food || '').trim(), food = String(x.food || '').trim();
     const m = food ? rxMatch(idx, food) : null;
-    wAll += g;
+    // quality control: weight against the written amount, and the match against the ingredient's main food
+    const wq = rxWeightCheck(text, g, m && m.r);
+    const mq = rxMatchDoubt(food, m);
     const it = { t: text, g: r1(g) };
+    if (wq) {
+      qc.w.push({ t: text, g: r1(g), exp: wq.exp, why: wq.why, rec: name });
+      it.wq = wq.why;
+      if (wq.exp != null) { it.g0 = r1(g); g = wq.exp; it.g = r1(g); }      // use the weight the written amount gives
+    }
+    if (mq) { qc.m.push({ food, m: m.r.n, rec: name }); it.mq = 1; }
+    wAll += g;
+    if (wq) qcW += g || 0;
+    if (mq) qcM += g;
     if (food && food.toLowerCase() !== text.toLowerCase()) it.fd = food;
     if (m) {
       const r = m.r, k = g / 100;
@@ -1406,19 +1511,34 @@ function rxRecipe(row, idx, unmatched) {
   }
   const cover = wAll > 0 ? wHit / wAll : 0;
   const off = ['p', 'f', 'c'].filter(k => Math.abs(cm[k] - stated[k]) / sv > Math.max(RX_TOL_G, RX_TOL_PCT * stated[k] / sv));
-  const v = cover < RX_MIN_COVER ? 'partial' : off.length ? 'check' : 'ok';
+  // a recipe with a wrong weight is not confirmed: its own nutrition was worked out from that wrong weight too.
+  // (Weights we could correct are used in the ingredient total, so the comparison shows how far off the recipe's numbers are.)
+  // lines of the recipe that have no ingredient in the data (the dataset sometimes drops a line it couldn't read, e.g. the flour)
+  const norm = t => normText(t).replace(/[^a-z0-9]+/g, ' ').trim();
+  const have = new Set(ing.map(it => norm(it.t)));
+  const miss = rxList(row.ingredient_lines).map(l => String(l).trim()).filter(l => {
+    const n = norm(l);
+    return n && /[a-z]{3}/.test(n) && !/:\s*$/.test(l) && !have.has(n) && !/^(for the|optional|garnish|to serve|serving|equipment|special equipment)\b/.test(n)
+      && !RX_NO_MACROS.test(n.replace(/^[\d\s]+/, '').replace(/\b(cups?|tablespoons?|teaspoons?|tbsp|tsp|pinch|dash|a|of|cold|warm|hot|boiling|ice|filtered|fine|coarse|freshly|ground|kosher|sea|to taste|as needed|plus more|for|the|and)\b/g, ' ').replace(/\s+/g, ' ').trim());
+  });
+  const wBad = ing.some(it => it.wq), mBad = wAll > 0 && qcM / wAll > 0.1;
+  if (miss.length) { qc.missRecipes = (qc.missRecipes || 0) + 1; for (const l of miss) (qc.miss || (qc.miss = [])).push({ t: l, rec: name }); }
+  qc.recipes++; if (wBad) qc.wRecipes++; if (mBad) qc.mRecipes++;
+  const qcWhy = [...(wBad ? ['amounts'] : []), ...(mBad ? ['matches'] : []), ...(miss.length ? ['missing'] : [])];
+  const v = cover < RX_MIN_COVER ? 'partial' : off.length || qcWhy.length ? 'check' : 'ok';
   const out = {
     n: name, src: String(row.source || '').trim(), u: /^https?:\/\//.test(row.url || '') ? row.url.trim() : '',
     img: /^https?:\/\//.test(row.image_url || '') ? row.image_url.trim() : '', sv, tw: r1(rxNum(row.total_weight_g)),
     st: { k: r1(stated.k), p: r1(stated.p), f: r1(stated.f), c: r1(stated.c), fb: r1(stated.fb) },
     cm: { k: r1(cm.p * 4 + cm.f * 9 + cm.c * 4), p: r1(cm.p), f: r1(cm.f), c: r1(cm.c), fb: r1(cm.fb) },
-    v, cov: r2x(cover), ...(off.length ? { off } : {}),
+    v, cov: r2x(cover), ...(off.length ? { off } : {}), ...(qcWhy.length ? { qc: qcWhy } : {}), ...(miss.length ? { miss } : {}),
     cu: rxList(row.cuisine_type), mt: rxList(row.meal_type), dt: rxList(row.dish_type), dl: rxList(row.diet_labels), hl: rxList(row.health_labels),
     lines: rxList(row.ingredient_lines), ing,
   };
   // alcohol: 1 = a drink (dish type drinks/cocktail), 2 = made with alcohol (often cooked), 3 = only a trace (extracts, "non-alcoholic" drinks, kombucha)
   const alc = [name, ...ing.flatMap(it => [it.t, it.m])].map(t => t && alcoholInfo(t)).filter(Boolean);
   if (alc.length) out.al = alc.every(a => a.trace) ? 3 : /drink|cocktail|beverage/i.test(out.dt.join(' ')) ? 1 : 2;
+  if (ing.some(it => it.g0 != null) && cover >= RX_MIN_COVER) out.fx = 1;   // weights corrected: show the ingredient total
   // keto: the dataset's own "Keto-Friendly" health label (Edamam: at most 7 g net carbs per serving)
   if (out.hl.some(l => /^keto/i.test(l))) out.kt = 1;
   return out;
@@ -1478,19 +1598,106 @@ async function runRecipes(opt) {
     out.push(r); count[r.v]++;
     if (out.length >= opt.recipesMax) break;
   }
+  if (opt.linkCheck && !opt.dryRun) {
+    const dead = await rxCheckLinks(out, opt);
+    for (const r of out) if (dead.has(r.u)) { r.dead = dead.get(r.u); count[r.v]--; }
+    count.dead = out.filter(r => r.dead).length;
+  }
   log(`Recipes: ${out.length.toLocaleString()} recipes (${rows.toLocaleString()} rows read, ${skipped} without ingredients or nutrition, ${dupes} duplicates). ` +
-    `Ingredients add up: ${count.ok.toLocaleString()} ok, ${count.check.toLocaleString()} differ (check), ${count.partial.toLocaleString()} partly matched.`);
+    `Ingredients add up: ${count.ok.toLocaleString()} ok, ${count.check.toLocaleString()} differ (check), ${count.partial.toLocaleString()} partly matched` +
+    (count.dead ? `; ${count.dead.toLocaleString()} hidden because their page is gone.` : '.'));
   const report = [...unmatched].sort((a, b) => b[1] - a[1]);
   const rep = path.join(HERE, 'recipes-report.txt');
   if (!opt.dryRun) {
     await writeAtomic(rep, `Ingredient names that matched no food in the app (${report.length.toLocaleString()} different names), most common first.\n` +
       `Add the common ones to RX_ALIASES in update-foods.mjs (ingredient name -> exact food name), then run npm run recipes again.\n\n` +
       report.map(([n, c]) => `${String(c).padStart(6)}  ${n}`).join('\n') + '\n');
+    await writeAtomic(path.join(HERE, 'recipes-qc.txt'), rxQcReport(rxRecipe.qc, out));
     const json = '[\n' + out.map(r => JSON.stringify(r)).join(',\n') + '\n]\n';
     await writeAtomic(opt.recipesOut, zlib.gzipSync(json));
     log(`Recipes: wrote ${path.basename(opt.recipesOut)} (${(json.length / 1e6).toFixed(1)} MB before compression) and ${path.basename(rep)}`);
+    const q = rxRecipe.qc;
+    if (q) log(`Recipes check: ${q.wRecipes.toLocaleString()} recipes have an ingredient weight that doesn't fit its written amount, ${q.mRecipes.toLocaleString()} have doubtful matches, ${(q.missRecipes || 0).toLocaleString()} leave out a line of the recipe; these are no longer "PFC confirmed". Details: recipes-qc.txt`);
   }
   return out.length;
+}
+// Recipe link check: a recipe whose page is gone (404/410, the site no longer exists, or it now sends you to the home page or a
+// "not found" page) is hidden from the app; its file entry stays so recipe numbers (and their likes) don't shift.
+// Results are kept in recipes-links.json: working links are checked again after 90 days, gone ones after 30.
+// Each site gets one page at a time (about one a second), many sites at once. The first run takes a while; later runs only
+// check new or old entries. Pages that refuse automated visits (403, 429, timeouts) count as working and are tried again next time.
+async function rxCheckLinks(out, opt) {
+  const cache = await readJson(opt.linkCache, {});
+  const now = Date.now(), DAY = 864e5;
+  const fresh = e => e && now - e.at < (e.s === 'dead' ? 30 : 90) * DAY;
+  const todo = [...new Set(out.map(r => r.u).filter(u => u && !fresh(cache[u])))];
+  const byHost = new Map();
+  for (const u of todo) { let h; try { h = new URL(u).host; } catch { cache[u] = { s: 'dead', why: 'bad address', at: now }; continue; } (byHost.get(h) || byHost.set(h, []).get(h)).push(u); }
+  if (todo.length) log(`Recipe links: checking ${todo.length.toLocaleString()} pages on ${byHost.size.toLocaleString()} sites (${(out.length - todo.length).toLocaleString()} checked recently). The first run can take an hour or more; you can stop it with Ctrl+C and run again later, finished checks are kept.`);
+  let done = 0, dead = 0, lastSave = Date.now();
+  const save = () => writeAtomic(opt.linkCache, JSON.stringify(cache));
+  const one = async u => {
+    const res = await rxLinkStatus(u);
+    if (res) cache[u] = { ...res, at: Date.now() };
+    if (res && res.s === 'dead') dead++;
+    if (++done % 500 === 0) log(`Recipe links: ${done.toLocaleString()} of ${todo.length.toLocaleString()} checked, ${dead.toLocaleString()} gone so far`);
+    if (Date.now() - lastSave > 60000) { lastSave = Date.now(); await save(); }
+  };
+  const hosts = [...byHost.values()].sort((a, b) => b.length - a.length);   // the biggest sites first: they take longest
+  let next = 0;
+  const worker = async () => { while (next < hosts.length) { const list = hosts[next++]; for (const u of list) { await one(u); await sleep(1000); } } };
+  await Promise.all(Array.from({ length: Math.min(16, hosts.length) }, worker));
+  if (todo.length) { await save(); log(`Recipe links: done, ${dead.toLocaleString()} newly found gone`); }
+  return new Map(Object.entries(cache).filter(([u, e]) => e.s === 'dead').map(([u, e]) => [u, e.why]));
+}
+// one page: { s: 'ok' | 'dead', why } or null when it couldn't be decided (refused, timed out: try again next run)
+async function rxLinkStatus(u) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+  const drop = res => { try { res.body?.cancel().catch(() => {}); } catch (_) {} };
+  try {
+    const res = await fetch(u, { redirect: 'follow', signal: ctl.signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; ' + UA + ')', accept: 'text/html,*/*' } });
+    if (res.status === 404 || res.status === 410) { drop(res); return { s: 'dead', why: 'page not found (' + res.status + ')' }; }
+    if (!res.ok) { drop(res); return null; }
+    const from = new URL(u), to = new URL(res.url || u);
+    const home = p => p.replace(/\/+$/, '') === '' || /^\/(index\.html?|home)?$/i.test(p);
+    if (!home(from.pathname) && home(to.pathname)) { drop(res); return { s: 'dead', why: 'now goes to the home page' }; }
+    if (to.pathname !== from.pathname && /(^|[/_-])(404|not-?found|page-not-found|error)([/._-]|$)/i.test(to.pathname)) { drop(res); return { s: 'dead', why: 'now goes to a not-found page' }; }
+    // read the start of the page for a "not found" title
+    let html = '';
+    const reader = res.body?.getReader();
+    if (reader) { const dec = new TextDecoder(); while (html.length < 150000) { const { value, done } = await reader.read(); if (done) break; html += dec.decode(value, { stream: true }); if (/<\/title>/i.test(html)) break; } reader.cancel().catch(() => {}); }
+    const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '';
+    if (/\b(404|page not found|not found|no longer available|page doesn.t exist|page cannot be found)\b/i.test(title)) return { s: 'dead', why: 'page says not found' };
+    return { s: 'ok' };
+  } catch (err) {
+    const code = (err.cause && err.cause.code) || '';
+    if (/ENOTFOUND/.test(code)) {
+      // only if the internet itself works: a dropped connection must not mark every site as gone
+      const online = await import('node:dns').then(d => d.promises.lookup('www.wikipedia.org')).then(() => true, () => false);
+      return online ? { s: 'dead', why: 'site no longer exists' } : null;
+    }
+    return null;
+  } finally { clearTimeout(timer); }
+}
+// recipes-qc.txt: wrong-looking weights and doubtful matches, grouped, most common first
+function rxQcReport(q, out = []) {
+  if (!q) return 'No recipes checked.\n';
+  const group = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); const e = m.get(k) || m.set(k, { n: 0, ex: x, recs: new Set() }).get(k); e.n++; if (e.recs.size < 3) e.recs.add(x.rec); } return [...m.entries()].sort((a, b) => b[1].n - a[1].n); };
+  const w = group(q.w, x => normText(x.t).replace(/^[\d\s./½⅓⅔¼¾⅛-]+/, '').slice(0, 60));
+  const m = group(q.m, x => normText(x.food) + ' => ' + x.m);
+  return `Recipe quality check (${q.recipes.toLocaleString()} recipes)\n\n` +
+    `${q.wRecipes.toLocaleString()} recipes have at least one ingredient whose weight doesn't fit its written amount (${q.w.length.toLocaleString()} ingredients).\n` +
+    `Where the food's own serving size gives a weight (e.g. 1 cup of rice = 185 g), that weight is used instead; either way the recipe is not "PFC confirmed".\n` +
+    `${q.mRecipes.toLocaleString()} recipes have doubtful matches (the matched food doesn't name the ingredient's main food) for more than 10% of their weight.\n` +
+    `Fix those with RX_ALIASES in update-foods.mjs.\n\n` +
+    `== Weights that don't fit the written amount (${w.length.toLocaleString()} kinds), most common first ==\n` +
+    w.slice(0, 300).map(([k, e]) => `${String(e.n).padStart(6)}  ${e.ex.t}  |  ${e.ex.g} g in the data${e.ex.exp != null ? `, ${e.ex.exp} g expected (used)` : ''}  |  ${e.ex.why}  |  e.g. ${[...e.recs].join('; ')}`).join('\n') +
+    `\n\n== Doubtful matches (${m.length.toLocaleString()} kinds), most common first ==\n` +
+    m.slice(0, 400).map(([k, e]) => `${String(e.n).padStart(6)}  ${e.ex.food}  =>  ${e.ex.m}  |  e.g. ${[...e.recs].join('; ')}`).join('\n') +
+    `\n\n== Recipe lines with no ingredient in the data (${(q.missRecipes || 0).toLocaleString()} recipes; they are not "PFC confirmed") ==\n` +
+    (q.miss || []).slice(0, 300).map(x => `  ${x.rec}: ${x.t}`).join('\n') +
+    `\n\n== Recipes hidden because their page is gone (${out.filter(r => r.dead).length.toLocaleString()}) ==\n` +
+    out.filter(r => r.dead).slice(0, 2000).map(r => `  ${r.n}  ${r.u}  (${r.dead})`).join('\n') + '\n';
 }
 async function readRecipes(opt) {
   try { return JSON.parse(zlib.gunzipSync(await fs.readFile(opt.recipesOut)).toString('utf8')); } catch { return null; }
