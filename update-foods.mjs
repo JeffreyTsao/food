@@ -1163,6 +1163,32 @@ const RX_ALIASES = {
   'apple': 'Apples, gala, with skin, raw', 'apples': 'Apples, gala, with skin, raw', 'jalapeno': 'Peppers, jalapeno, raw', 'jalapenos': 'Peppers, jalapeno, raw', 'serrano chile': 'Peppers, serrano, raw', 'chile pepper': 'Peppers, hot chili, red, raw', 'oats': 'Oats, whole grain, rolled, old fashioned', 'rolled oats': 'Oats, whole grain, rolled, old fashioned',
   'shallot': 'Shallots, raw', 'shallots': 'Shallots, raw', 'leek': 'Leeks, (bulb and lower leaf-portion), raw', 'leeks': 'Leeks, (bulb and lower leaf-portion), raw', 'zucchini': 'Squash, summer, zucchini, includes skin, raw',
   'cucumber': 'Cucumber, with peel, raw', 'broccoli': 'Broccoli, raw', 'cauliflower': 'Cauliflower, raw', 'kale': 'Kale, raw', 'corn': 'Corn, sweet, yellow, raw', 'peas': 'Peas, green, raw', 'green beans': 'Beans, snap, green, raw',
+  // Dec 14: round 3 left these unmatched or matched to the wrong food
+  'pumpkin puree': ['Pumpkin, canned, without salt'], 'pumpkin purée': ['Pumpkin, canned, without salt'], 'canned pumpkin': ['Pumpkin, canned, without salt'], 'pure pumpkin puree': ['Pumpkin, canned, without salt'],
+  'simple syrup': ['Syrups, table blends, cane and 15% maple', 'Sugars, granulated'], 'sugar syrup': ['Syrups, table blends, cane and 15% maple', 'Sugars, granulated'],
+  'turmeric powder': 'Spices, turmeric, ground', 'cumin powder': 'Spices, cumin seed', 'coriander powder': 'Spices, coriander seed', 'chile powder': 'Spices, chili powder', 'chilli powder': 'Spices, chili powder', 'red chili powder': 'Spices, chili powder', 'red chilli powder': 'Spices, chili powder', 'kashmiri chili powder': 'Spices, chili powder', 'ginger powder': 'Spices, ginger, ground', 'garlic paste': 'Garlic, raw', 'ginger paste': 'Ginger root, raw', 'ginger garlic paste': 'Garlic, raw', 'ginger-garlic paste': 'Garlic, raw',
+  'sherry vinegar': ['Vinegar, red wine'], 'champagne vinegar': ['Vinegar, red wine'], 'white wine vinegar': ['Vinegar, red wine'], 'malt vinegar': ['Vinegar, distilled'],
+  'cane sugar': 'Sugars, granulated', 'organic cane sugar': 'Sugars, granulated', 'raw cane sugar': 'Sugars, granulated', 'evaporated cane sugar': 'Sugars, granulated', 'pure cane sugar': 'Sugars, granulated', 'coconut sugar': ['Sugars, brown'],
+  'almond meal': ['Flour, almond', 'Nuts, almonds, whole, raw'], 'almond flour': ['Flour, almond', 'Nuts, almonds, whole, raw'],
+  'filtered water': 'Beverages, water, tap, drinking', 'cold water': 'Beverages, water, tap, drinking', 'warm water': 'Beverages, water, tap, drinking', 'hot water': 'Beverages, water, tap, drinking',
+  'pomegranate seeds': ['Pomegranates, raw'], 'pomegranate arils': ['Pomegranates, raw'],
+  'rice paper': ['Rice noodles, dry'], 'rice paper wrappers': ['Rice noodles, dry'], 'rice paper sheets': ['Rice noodles, dry'], 'spring roll wrappers': ['Rice noodles, dry'],
+  'egg replacer': 'Cornstarch', 'egg replacer powder': 'Cornstarch',
+  'bacon drippings': ['Meat drippings (lard, beef tallow, mutton tallow)', 'Lard'], 'bacon fat': ['Meat drippings (lard, beef tallow, mutton tallow)', 'Lard'], 'bacon grease': ['Meat drippings (lard, beef tallow, mutton tallow)', 'Lard'],
+  'short ribs': ['Beef, chuck, short ribs, boneless, separable lean and fat, trimmed to 0" fat, all grades, raw'], 'beef short ribs': ['Beef, chuck, short ribs, boneless, separable lean and fat, trimmed to 0" fat, all grades, raw'], 'bone-in short ribs': ['Beef, chuck, short ribs, boneless, separable lean and fat, trimmed to 0" fat, all grades, raw'],
+  'pork baby back ribs': ['Pork, fresh, spareribs, separable lean and fat, raw'], 'pork back ribs': ['Pork, fresh, spareribs, separable lean and fat, raw'], 'spare ribs': ['Pork, fresh, spareribs, separable lean and fat, raw'],
+  'green chilie': ['Peppers, hot chili, green, raw'], 'green chiles': ['Peppers, hot chili, green, raw'], 'green chile': ['Peppers, hot chili, green, raw'], 'diced green chiles': ['Peppers, hot chili, green, canned, pods, excluding seeds, solids and liquids'],
+  'polenta': ['Cornmeal, degermed, enriched, yellow', 'Cornmeal, degermed, unenriched, yellow'], 'instant polenta': ['Cornmeal, degermed, enriched, yellow', 'Cornmeal, degermed, unenriched, yellow'], 'quick-cooking polenta': ['Cornmeal, degermed, enriched, yellow', 'Cornmeal, degermed, unenriched, yellow'],
+  'cooked quinoa': 'Quinoa, cooked', 'quinoa, cooked': 'Quinoa, cooked',
+  'creme de cassis': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'crème de cassis': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'cassis': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'chartreuse': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'yellow chartreuse': ['Alcoholic beverage, liqueur, coffee, 53 proof'], 'green chartreuse': ['Alcoholic beverage, liqueur, coffee, 53 proof'],
+  'tomato passata': ['Tomato products, canned, puree, without salt added'], 'passata': ['Tomato products, canned, puree, without salt added'],
+  'dried porcini': ['Mushrooms, shiitake, dried'], 'dried porcini mushrooms': ['Mushrooms, shiitake, dried'], 'porcini mushrooms': ['Mushrooms, shiitake, dried'], 'dried mushrooms': ['Mushrooms, shiitake, dried'],
+  'lemon sorbet': ['Sherbet, orange'], 'sorbet': ['Sherbet, orange'], 'raspberry sorbet': ['Sherbet, orange'], 'mango sorbet': ['Sherbet, orange'],
+  'lemon balm': RX_FRESH_HERB, 'shiso': RX_FRESH_HERB, 'perilla': RX_FRESH_HERB, 'lovage': RX_FRESH_HERB, 'sorrel': RX_FRESH_HERB, 'chervil': RX_FRESH_HERB, 'thai basil': RX_FRESH_HERB, 'holy basil': RX_FRESH_HERB, 'fresh herb': RX_FRESH_HERB, 'fresh herbs': RX_FRESH_HERB, 'mixed fresh herbs': RX_FRESH_HERB, 'chopped fresh herbs': RX_FRESH_HERB, 'herbs': RX_FRESH_HERB, 'fresh mixed herbs': RX_FRESH_HERB,
+  'butterscotch chips': ["Candies, confectioner's coating, butterscotch"], 'butterscotch morsels': ["Candies, confectioner's coating, butterscotch"],
+  'unsweetened flaked coconut': ['Nuts, coconut meat, dried (desiccated), not sweetened'],
+  'apple cider': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid', 'Apple juice, canned or bottled, unsweetened'], 'fresh apple cider': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid', 'Apple juice, canned or bottled, unsweetened'],
+  'tangerine juice': ['Tangerine juice, raw', 'Orange juice, raw'], 'mandarin juice': ['Tangerine juice, raw', 'Orange juice, raw'], 'clementine juice': ['Tangerine juice, raw', 'Orange juice, raw'],
 };
 
 // more names, from the unmatched list of the first full run (Dec 2026). A value can be a list: the first name found in foods.js is used.
@@ -1338,7 +1364,19 @@ function rxMatch(idx, food) {
   // the food is usually the last word ("cheddar cheese" -> cheese); if no food has that word, try the one before
   let hi = core.length - 1;
   while (hi > 0 && !idx.byTok.has(core[hi])) hi--;
-  const head = core[hi];
+  const m = rxMatchHead(idx, core, all, core[hi]);
+  if (m || !RX_FORM_SET.has(core[hi])) return m;
+  // a form word that no food with the other words has: "turmeric powder" is ground turmeric, "garlic paste" is garlic
+  let h2 = hi - 1;
+  while (h2 >= 0 && !idx.byTok.has(core[h2])) h2--;
+  const ok = RX_FORM_FALLBACK[core[hi]];
+  if (!ok || h2 < 0) return null;
+  const m2 = rxMatchHead(idx, core.filter(w => w !== core[hi]), all, core[h2]);
+  return m2 && ok.test(m2.r.n) ? { ...m2, how: 'form' } : null;
+}
+// "X powder" can be the ground spice, "X paste/puree" the raw food, "X meal" the ground nut or seed; other forms (oil, milk, sugar…) can't
+const RX_FORM_FALLBACK = { powder: /^Spices,/, paste: /^(Garlic|Ginger|Spices|Peppers|Onions|Shallots|Lemongrass)\b/, puree: /^(Pumpkin|Squash|Apples?|Pears?|Peaches|Apricots|Mangos?|Bananas?|Strawberries|Raspberries|Blueberries|Sweet potato|Carrots|Peas|Plums|Prunes|Avocados?|Cauliflower|Butternut)\b/i, meal: /^(Nuts|Seeds),/ };
+function rxMatchHead(idx, core, all, head) {
   const cands = idx.byTok.get(head) || [];
   const wants = new Set(all);
   const cookedQ = all.some(w => RX_COOK.has(w));
@@ -1451,11 +1489,19 @@ function rxWeightCheck(text, g, r, sure = true) {
 const RX_NO_MACROS = /^(water|salt|pepper|black pepper|white pepper|salt pepper|salt black pepper|cooking spray|nonstick spray|nonstick cooking spray|cubes|ice cubes|baking soda|cream of tartar)?$/;
 // the dataset's food name sometimes drops the form the text gives: "pineapple" for "1 cup pineapple juice", "coconut" for "coconut milk"
 const RX_FORMS = 'juice|leaves|leaf|paste|powder|extract|zest|peel|seeds|oil|sauce|aminos|flakes|petals|kernels|chips|syrup|milk|cream|water|butter|flour|vinegar|wine|liqueur|nectar|concentrate|jam|jelly|puree|stock|broth|sugar|meal|bran|germ';
+const RX_JUICE_FRUIT = /^(lemon|lime|orange|grapefruit|pineapple|key lime|blood orange|mandarin|clementine|tangerine)$/;
+const RX_DRIED_ONLY_HERBS = /^(fresh )?(sage|tarragon|marjoram|savory|chervil|lovage|sorrel)( leaves)?$/;
 const RX_FORM_SET = new Set(RX_FORMS.split('|').map(w => rxSing(w)));
 function rxFoodFromText(food, text) {
   if (!food || !text) return food;
   const f = normText(food), t = normText(text);
   if (new RegExp('\\b(' + RX_FORMS + ')$').test(f)) return food;
+  // "coconut" for "1 cup sweetened flaked coconut"
+  if (f === 'coconut') { const c = t.match(/\b((?:un)?sweetened )?(?:\w+ )?(flaked|shredded|desiccated|grated)\b/); if (c) return (c[1] || '') + c[2] + ' coconut'; }
+  const fs = [f, f.replace(/s$/, ''), f.replace(/es$/, '')].find(v => RX_JUICE_FRUIT.test(v)) || '';
+  if (fs
+    && /\b(juice|juiced|squeezed)\b/.test(t) && !/\b(zest|peel|wedges?|slices?|sliced|segments?|chopped|diced)\b/.test(t)) return fs + ' juice';
+  if (RX_DRIED_ONLY_HERBS.test(f) && /\b(fresh|sprigs?|bunch|leaves|leaf|handful)\b/.test(t) && !/\bdried\b/.test(t)) return 'fresh ' + f.replace(/^fresh /, '');
   // the food as the text spells it: "oranges" → "orange juice", "cherries" → "cherry juice"
   const forms = [...new Set([f, f.replace(/ies$/, 'y'), f.replace(/es$/, ''), f.replace(/s$/, '')])].filter(Boolean)
     .map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));

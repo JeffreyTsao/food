@@ -23,7 +23,7 @@ const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 const col = name => P.pfcCol(name);   // artifacts/<appId>/public/data/pfc/app/<name>
 const STOP = new Set(['and', 'with', 'without', 'or', 'of', 'in', 'the', 'to', 'from', 'for', 'made', 'added', 'not', 'no', 'oz', 'fl', 'ns', 'nfs']);
 const MAX_PHOTOS = 6, MAX_INGREDIENTS = 100, MAX_STEPS = 100, MAX_EQUIPMENT = 50;
- 
+
 // carbs as % of calories (total carbs), the same check as the other tabs
 function split(p, f, c) {
   const kcal = p * 4 + f * 9 + c * 4;
@@ -31,7 +31,7 @@ function split(p, f, c) {
   return { kcal, pp: pct(p * 4), fp: pct(f * 9), cp: pct(c * 4) };
 }
 const zoneOf = cp => P.carbZone(cp);
- 
+
 // =====================================================================
 // Data: dataset recipes (Cloudflare)
 // =====================================================================
@@ -117,7 +117,7 @@ async function dsRecipe(id) {
   const list = await P.foodApi.get(`r/d/${Math.floor(id / info.bucket)}.json`);
   return (list || []).find(r => r.id === id) || null;
 }
- 
+
 // =====================================================================
 // Data: recipes added in the app (Firestore)
 // =====================================================================
@@ -142,6 +142,80 @@ function sumRows(rows) {
   for (const r of rows || []) { const m = rowMacros(r); t.p += m.p; t.f += m.f; t.c += m.c; t.fb += m.fb; }
   return t;
 }
+// =====================================================================
+// Admin fixes: one Firestore document, overrides/recipes, map r: recipe key -> {hide, ing, tot, by, at}.
+// They live apart from the recipe data, so "npm run recipes" never undoes them (recipe ids stay the same between updates).
+//   hide: true            removed: not shown to anyone (admins can list and restore them)
+//   ing: {"<i>": {t, g, food: {ref, n, p, f, c, fb} per 100 g} | {t, g, none: true}}   ingredient i remapped, typed in or not counted
+//        {"+<n>": {t, g, food}}                                                         an ingredient the recipe data left out
+//   tot: {p, f, c, fb}    whole-recipe totals after the fixes (so lists can show them without loading the recipe)
+// =====================================================================
+const fixes = { map: null, p: null };
+function fixesRef() { return P.store.fs.doc(col('overrides'), 'recipes'); }
+async function loadFixes(force = false) {
+  if (fixes.map && !force) return fixes.map;
+  if (!fixes.p || force) fixes.p = (async () => {
+    await P.store.ready;
+    try { const s = await P.store.fs.getDoc(fixesRef()); fixes.map = (s.exists() && s.data().r) || {}; }
+    catch (err) { console.warn('recipe fixes not loaded', err); fixes.map = fixes.map || {}; }
+    return fixes.map;
+  })();
+  return fixes.p;
+}
+const fixOf = key => (fixes.map && fixes.map[key]) || null;
+const isHidden = key => !!(fixOf(key) || {}).hide;
+const hasIngFix = f => !!f && !!f.ing && Object.keys(f.ing).length > 0;
+// the recipe with its fixes applied: changed ingredient rows, added rows, and totals worked out from the ingredients
+function applyFix(r, f) {
+  if (!hasIngFix(f)) return r;
+  const ing = r.ing.map(it => ({ ...it }));
+  const used = new Set();
+  for (const [k, v] of Object.entries(f.ing)) {
+    if (k[0] === '+') continue;
+    // the row is found by its number, or by its text if the recipe data changed order
+    let i = +k;
+    if (!ing[i] || (v.t && ing[i].t !== v.t)) i = ing.findIndex((it, j) => !used.has(j) && it.t === v.t);
+    if (i < 0) continue;
+    used.add(i);
+    ing[i] = fixedRow(ing[i].t, v);
+  }
+  for (const [k, v] of Object.entries(f.ing)) if (k[0] === '+') ing.push({ ...fixedRow(v.t, v), add: true });
+  const cm = { p: 0, f: 0, c: 0, fb: 0 };
+  for (const it of ing) if (it.m) { const k = num(it.g) / 100; cm.p += num(it.p) * k; cm.f += num(it.f) * k; cm.c += num(it.c) * k; cm.fb += Math.min(num(it.fb), num(it.c)) * k; }
+  cm.k = cm.p * 4 + cm.f * 9 + cm.c * 4;
+  const miss = (r.miss || []).filter(t => !Object.values(f.ing).some(v => v.t === t));
+  return { ...r, ing, cm, fx: 1, v: 'fixed', miss, fixed: true };
+}
+function fixedRow(t, v) {
+  const g = num(v.g);
+  if (v.none) return { t, g, m: 'Not counted', r: 'none', p: 0, f: 0, c: 0, fb: 0, fix: true };
+  const fd = v.food || {};
+  return { t, g, m: fd.n || 'Entered by hand', r: fd.ref || 'manual', p: num(fd.p), f: num(fd.f), c: num(fd.c), fb: num(fd.fb), w: fd.w || null, s: fd.s || null, fix: true };
+}
+// list cards: fixed recipes show the fixed totals
+function withFix(x) {
+  const f = fixOf(x.key);
+  if (!f || x.kind === 'c' || !hasIngFix(f) || !f.tot) return x;
+  const sv = x.sv || 1;
+  return { ...x, p: f.tot.p / sv, f: f.tot.f / sv, c: f.tot.c / sv, fb: (f.tot.fb || 0) / sv, v: 'fixed' };
+}
+async function saveFix(key, entry) {
+  await P.store.ready;
+  const fs = P.store.fs, u = P.store.user;
+  if (!P.isAdmin(u)) throw new Error('Only an admin can change recipes.');
+  const keep = entry && (entry.hide || hasIngFix(entry));
+  const val = keep ? { ...entry, by: { uid: u.uid, name: P.userName(u) }, at: Date.now() } : null;
+  try {
+    if (val) await fs.updateDoc(fixesRef(), new fs.FieldPath('r', key), val);
+    else await fs.updateDoc(fixesRef(), new fs.FieldPath('r', key), fs.deleteField());
+  } catch (err) {
+    if (!/not.found|no document/i.test(err.code + ' ' + err.message) || !val) throw err;
+    await fs.setDoc(fixesRef(), { r: { [key]: val } }, { merge: true });
+  }
+  fixes.map = { ...(fixes.map || {}) };
+  if (val) fixes.map[key] = val; else delete fixes.map[key];
+}
+
 // =====================================================================
 // Likes and dislikes: recipe_likes/<recipe>__<uid> {uid, recipe, v: 1 like | -1 dislike} (one per person)
 // + recipe_like_counts/<recipe> {n: likes, d: dislikes}, changed together in one transaction
@@ -197,7 +271,7 @@ async function vote(key, want) {
 }
 const HEART = on => on ? '♥' : '♡';
 const THUMB_DOWN = '<svg class="rx-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.5l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9z"/></svg>';
- 
+
 // alcohol words in a recipe (dataset record or community doc): from its name and each ingredient's text and matched food
 // alcohol in a recipe: { kind: 'drink' | 'dish' (made with alcohol, often cooked) | 'trace', words } or null
 const AL_KINDS = { 1: 'drink', 2: 'dish', 3: 'trace' };
@@ -216,7 +290,7 @@ function ingAlcTag(...texts) {
   return a ? P.alcBadge(a.trace ? 'trace' : 'drink') : '';
 }
 const alcWarn = a => a ? P.alcLine(a.kind, a.words) : '';
- 
+
 // one shape for cards and the detail view
 function fromCommunity(d) {
   const t = sumRows(d.ingredients), sv = Math.max(1, num(d.servings) || 1);
@@ -226,17 +300,18 @@ function fromCommunity(d) {
 function fromShort(info, r) {
   return { key: String(r.i), kind: 'd', id: r.i, kt: !!r.kt, n: r.n, s: r.s, img: imgOf(info, r.im), sv: r.sv, p: r.p, f: r.f, c: r.c, fb: r.fb, v: r.v, rank: r.rank, al: alcOfShort(r) || (P.alcoholInfo(r.n) ? (P.alcoholInfo(r.n).trace ? 'trace' : 'dish') : null) };
 }
- 
+
 // =====================================================================
 // List
 // =====================================================================
 // PFC confirmed is on by default; "not confirmed" (for checking the matcher) is the opposite, and turning one on turns the other off
 // carbs filter: 'mod' = low to moderate (guideline + 10 points, the map's yellow zone) by default, 'low' = within the guideline, 'any'
-const ui = { q: '', carbs: 'mod', onlyOk: true, onlyNotOk: false, sort: 'likes', source: '', seq: 0, timer: null, shown: 60 };
+const ui = { alc: 'trace', q: '', carbs: 'mod', onlyOk: true, onlyNotOk: false, sort: 'likes', source: '', seq: 0, timer: null, shown: 60 };
 const VERIFY = {
   ok: ['ok', '✓', 'PFC confirmed', 'The ingredients, matched to foods in this app, add up to about the nutrition the recipe states.'],
   check: ['check', '!', 'PFC not confirmed', 'The ingredients add up to notably different protein, fat or carbs than the recipe states.'],
   partial: ['partial', '?', 'PFC partly checked', 'Some ingredients matched no food in this app, so the recipe could only be partly checked.'],
+  fixed: ['ok', '✓', 'PFC confirmed (fixed)', 'An admin checked and fixed this recipe’s ingredients. The numbers are the total of its ingredients.'],
 };
 function card(x) {
   const s = split(x.p, x.f, x.c), z = zoneOf(s.cp);
@@ -254,8 +329,10 @@ function card(x) {
 function filterRows(list) {
   const G = P.guideline().pct;
   const max = ui.carbs === 'low' ? G : ui.carbs === 'mod' ? G + 10 : Infinity;
-  return list.filter(x => split(x.p, x.f, x.c).cp <= max && (ui.carbs !== 'keto' || x.kt) && (!ui.onlyOk || x.kind === 'c' || x.v === 'ok')
-    && (!ui.onlyNotOk || (x.kind !== 'c' && x.v !== 'ok'))
+  // alcohol: 'none' = no alcohol at all, 'trace' = none or a trace (extracts, non-alcoholic drinks), 'cooked' = also dishes cooked with it
+  const alcOk = x => ui.alc === 'any' || !x.al || (x.al === 'trace' && ui.alc !== 'none') || (x.al === 'dish' && ui.alc === 'cooked');
+  return list.filter(x => alcOk(x) && split(x.p, x.f, x.c).cp <= max && (ui.carbs !== 'keto' || x.kt) && (!ui.onlyOk || x.kind === 'c' || x.v === 'ok' || x.v === 'fixed')
+    && (!ui.onlyNotOk || (x.kind !== 'c' && x.v !== 'ok' && x.v !== 'fixed'))
     && (!ui.source || (ui.source === COMMUNITY ? x.kind === 'c' : x.kind !== 'c' && x.s === ui.source)));
 }
 const COMMUNITY = '__community';
@@ -300,11 +377,13 @@ async function renderList() {
   let comm = [];
   try { comm = (await loadCommunity()).map(fromCommunity); communityErr = null; } catch (err) { communityErr = err; }
   try { await Promise.all([loadLikeCounts(), loadMyLikes()]); } catch (err) { P.dbg({ source: 'Recipe likes', error: err.message }); }
+  await loadFixes();
   if (seq !== ui.seq) return;
+  if (ui.removed) { await renderRemoved(box, seq, info, q); return; }
   const qn = norm(q), words = qn.split(/\s+/).filter(Boolean);
   const commHit = ui.onlyNotOk || (ui.source && ui.source !== COMMUNITY) ? [] : q ? comm.filter(x => words.every(w => norm(x.n + ' ' + (x.doc.notes || '') + ' ' + (x.doc.ingredients || []).map(r => r.food ? r.food.n : r.t).join(' ')).includes(w))) : comm;
   const commNote = communityErr ? `<p class="rx-note err">Community recipes could not be loaded: ${esc(communityErr.message)}</p>` : '';
-  const filtersOn = ui.carbs !== 'any' || ui.onlyOk || ui.onlyNotOk || ui.source;
+  const filtersOn = ui.alc !== 'any' || ui.carbs !== 'any' || ui.onlyOk || ui.onlyNotOk || ui.source;
   const more = n => n > ui.shown ? '<button class="btn rx-more" type="button" data-more="1">Show more</button>' : '';
   let rows = [], title = 'Recipes', note = '', empty = '';
   if (!info || ui.source === COMMUNITY) {
@@ -332,8 +411,21 @@ async function renderList() {
     else note = `<p class="rx-note">${info.count.toLocaleString()} recipes from the web, each checked against its ingredients. Search above to find any of them.</p>`;
     empty = `<p class="rx-note">${q ? `No recipe matches “${esc(q)}”${filtersOn ? ' with these filters' : ''}.` : 'No recipes with these filters.'}</p>`;
   }
-  const shown = sorted(filterRows(rows));
+  const shown = sorted(filterRows(rows.filter(x => !isHidden(x.key)).map(withFix)));
   box.innerHTML = commNote + section(title.replace('%n', shown.length.toLocaleString()), shown.slice(0, ui.shown), more(shown.length), shown.length ? note : empty + note);
+}
+// admins: the removed recipes, to look at or restore
+async function renderRemoved(box, seq, info, q) {
+  const keys = Object.entries(fixes.map || {}).filter(e => e[1].hide).sort((a, b) => num(b[1].at) - num(a[1].at)).map(e => e[0]);
+  box.innerHTML = '<p class="rx-note">Loading removed recipes…</p>';
+  const items = (await Promise.all(keys.map(async key => {
+    if (key.startsWith('c-')) { const d = (community || []).find(r => r.id === key.slice(2)); return d ? fromCommunity(d) : null; }
+    if (!info || !/^\d+$/.test(key)) return null;
+    try { const r = await dsRecipe(+key); return r ? withFix(fromFull(info, r)) : null; } catch (_) { return null; }
+  }))).filter(Boolean).filter(x => !q || norm(x.n).includes(norm(q)));
+  if (seq !== ui.seq) return;
+  box.innerHTML = section(`Removed recipes (${items.length.toLocaleString()})`, items, '', items.length
+    ? '<p class="rx-note">Nobody else sees these. Open one to restore it.</p>' : '<p class="rx-note">No recipes have been removed.</p>');
 }
 // the most-liked recipes (up to 60), loaded from their recipe files; community ones come from the loaded list
 async function mostLiked(info) {
@@ -356,7 +448,7 @@ $('rxSearch').addEventListener('input', () => {
 $('rxSearchClear').addEventListener('click', () => { $('rxSearch').value = ''; ui.q = ''; ui.shown = 60; renderList(); $('rxSearch').focus(); });
 $('rxCarbs').addEventListener('change', () => { ui.carbs = $('rxCarbs').value; ui.shown = 60; renderList(); });
 // PFC check menu: admins only (to look at recipes the check flagged); everyone else always sees PFC-confirmed recipes
-function setPfc(v) { ui.onlyOk = v === 'ok'; ui.onlyNotOk = v === 'not'; }
+function setPfc(v) { ui.onlyOk = v === 'ok'; ui.onlyNotOk = v === 'not'; ui.removed = v === 'removed'; }
 $('rxPfc').addEventListener('change', () => { setPfc($('rxPfc').value); ui.shown = 60; renderList(); });
 function renderAdminControls() {
   const admin = P.isAdmin(P.store.user);
@@ -364,6 +456,7 @@ function renderAdminControls() {
   if (!admin) { $('rxPfc').value = 'ok'; setPfc('ok'); }
   $('rxAdd').classList.toggle('hidden', !P.store.user);
 }
+$('rxAlc').addEventListener('change', () => { ui.alc = $('rxAlc').value; ui.shown = 60; renderList(); });
 $('rxSort').addEventListener('change', () => { ui.sort = $('rxSort').value; ui.shown = 60; renderList(); });
 $('rxSource').addEventListener('change', () => { ui.source = $('rxSource').value; ui.shown = 60; renderList(); });
 $('rxList').addEventListener('click', e => {
@@ -372,7 +465,7 @@ $('rxList').addEventListener('click', e => {
   const b = e.target.closest('[data-open]');
   if (b) openRecipe(b.dataset.open, true);
 });
- 
+
 // =====================================================================
 // Detail
 // =====================================================================
@@ -388,6 +481,7 @@ async function openRecipe(key, push) {
   }
   sheet.classList.remove('hidden');
   document.body.classList.add('sheet-open');
+  fixUi.key = fixUi.i = null;
   $('rxDetail').innerHTML = '<p class="rx-note">Loading…</p>';
   $('rxDetailTitle').textContent = 'Recipe';
   try {
@@ -401,6 +495,8 @@ async function openRecipe(key, push) {
       const r = await dsRecipe(+key);
       x = r && { kind: 'd', key, r, info: await dsInfo() };
     }
+    await loadFixes();
+    if (x && isHidden(key) && !P.isAdmin(P.store.user)) x = null;
     if (!x) { $('rxDetail').innerHTML = '<p class="rx-note err">This recipe wasn’t found. It may have been removed.</p>'; return; }
     current = x;
     renderDetail();
@@ -417,7 +513,7 @@ function closeRecipe(fromHistory = false) {
 }
 $('rxDetailClose').addEventListener('click', () => closeRecipe());
 sheet.addEventListener('click', e => { if (e.target === sheet) closeRecipe(); });
- 
+
 // total or net carbs (carbs minus fiber) in a recipe's chart; the button shows which one is used, like the map's
 let netCarbs = false;
 function macroBlock(p, f, c, fb, sv) {
@@ -443,8 +539,10 @@ function renderDetail() {
   if (!x) return;
   const u = P.store.user;
   let html = '', perServing;
+  const admin = P.isAdmin(u), hidden = isHidden(x.key);
+  if (hidden) html += `<p class="rx-note err rx-removed">Removed: nobody else sees this recipe.${admin ? ' <button class="btn" type="button" data-act="restore">Restore</button>' : ''}</p>`;
   if (x.kind === 'd') {
-    const r = x.r, sv = r.sv || 1, st = r.st, cm = r.cm;
+    const r = applyFix(x.r, fixOf(x.key)), sv = r.sv || 1, st = r.st, cm = r.cm;
     const nu = nutOf(r);
     perServing = { p: nu.p / sv, f: nu.f / sv, c: nu.c / sv, fb: (nu.fb || 0) / sv };
     $('rxDetailTitle').textContent = r.n;
@@ -469,21 +567,24 @@ function renderDetail() {
     html += `<section class="rx-verify ${ver[0]}">
       <h3><span class="rx-ver ${ver[0]}">${ver[1]} ${ver[2]}</span></h3>
       <p>${esc(ver[3])}${r.v === 'partial' ? ` Matched: ${Math.round((r.cov || 0) * 100)}% of the weight.` : ''}${r.v === 'check' && (r.off || []).length ? ` Differs: ${(r.off || []).map(k => ({ p: 'protein', f: 'fat', c: 'carbs' })[k]).join(', ')}.` : ''}</p>
-      ${(r.qc || []).includes('amounts') ? `<p class="rx-qc">⚠ Some ingredient weights in the recipe data don’t fit their written amounts (marked below). The recipe’s own numbers were worked out from those weights, so they can’t be trusted.${r.fx ? ' The numbers above use the corrected weights instead.' : ''}</p>` : ''}
-      ${(r.qc || []).includes('matches') ? '<p class="rx-qc">? Some ingredients may be matched to the wrong food (marked below).</p>' : ''}
+      ${(r.qc || []).includes('amounts') && r.ing.some(it => it.wq && !it.fix) ? `<p class="rx-qc">⚠ Some ingredient weights in the recipe data don’t fit their written amounts (marked below). The recipe’s own numbers were worked out from those weights, so they can’t be trusted.${r.fx ? ' The numbers above use the corrected weights instead.' : ''}</p>` : ''}
+      ${(r.qc || []).includes('matches') && r.ing.some(it => it.mq && !it.fix) ? '<p class="rx-qc">? Some ingredients may be matched to the wrong food (marked below).</p>' : ''}
       ${(r.miss || []).length ? `<p class="rx-qc">⚠ The recipe data leaves out ${r.miss.length === 1 ? 'this line' : 'these lines'}, so the numbers miss ${r.miss.length === 1 ? 'it' : 'them'}: ${r.miss.map(esc).join('; ')}</p>` : ''}
       <table class="rx-vt"><thead><tr><th>Per serving</th><th>Recipe says</th><th>Ingredients total</th></tr></thead>
       <tbody>${row('Protein', 'p')}${row('Fat', 'f')}${row('Carbs', 'c')}${row('Calories', 'k')}</tbody></table>
+      ${r.fixed ? `<p class="rx-qc">✓ Fixed by ${esc((fixOf(x.key).by || {}).name || 'an admin')}: the numbers above are the total of the ingredients below.</p>` : ''}
       <p class="rx-small">Allowed difference: 3 g or 25%, whichever is more. Each ingredient’s weight comes from the recipe data; the food it was matched to is shown below.</p>
     </section>`;
+    x.shown = r;
     html += `<h3 class="rx-h3">Ingredients</h3><table class="rx-ing"><tbody>${r.ing.map((it, i) => {
-      const k = it.g / 100;
-      return `<tr class="${it.m ? '' : 'nomatch'}"><td>${esc(it.t)}${ingAlcTag(it.t, it.m)}<span class="rx-match">${it.m ? '→ ' + (it.r === 'none' ? esc(it.m) : foodLink(`d:${i}`, it.m)) : 'no matching food in the app'}</span>${it.mq ? '<span class="rx-wq">? This match may be the wrong food</span>' : ''}${it.wq ? `<span class="rx-wq">⚠ ${it.g0 != null ? `The recipe data says ${fmt(it.g0)} g; ` : 'Weight looks wrong: '}${esc(it.wq)}${it.g0 != null ? ' (used)' : ''}</span>` : ''}</td>
-        <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>`;
-    }).join('')}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
+      const k = it.g / 100, open = admin && fixUi.key === x.key && fixUi.i === i;
+      const link = it.r === 'none' || it.r === 'manual' ? esc(it.m) : foodLink(`d:${i}`, it.m);
+      return `<tr class="${it.m ? '' : 'nomatch'}${it.fix ? ' fixed' : ''}"><td>${esc(it.t)}${ingAlcTag(it.t, it.m)}<span class="rx-match">${it.m ? '→ ' + link : 'no matching food in the app'}</span>${it.fix ? `<span class="rx-fixed">✓ ${it.add ? 'Added' : 'Fixed'} by an admin</span>` : ''}${!it.fix && it.mq ? '<span class="rx-wq">? This match may be the wrong food</span>' : ''}${!it.fix && it.wq ? `<span class="rx-wq">⚠ ${it.g0 != null ? `The recipe data says ${fmt(it.g0)} g; ` : 'Weight looks wrong: '}${esc(it.wq)}${it.g0 != null ? ' (used)' : ''}</span>` : ''}${admin ? `<button class="rx-fixbtn" type="button" data-fix="${i}">${open ? 'Close' : 'Fix'}</button>` : ''}</td>
+        <td class="num">${fmt(it.g)} g</td><td class="num rx-pfc">${it.m ? `P ${fmt(it.p * k)} · F ${fmt(it.f * k)} · C ${fmt(it.c * k)}` : '—'}</td></tr>${open ? `<tr class="rx-fixrow"><td colspan="3">${fixPanel(it)}</td></tr>` : ''}`;
+    }).join('')}${admin ? `<tr class="rx-addrow"><td colspan="3"><button class="rx-fixbtn" type="button" data-fix="add">+ Add a missing ingredient</button>${fixUi.key === x.key && fixUi.i === 'add' ? fixPanel(null) : ''}</td></tr>` : ''}</tbody></table><p class="rx-small">Grams of protein (P), fat (F) and carbs (C) for the whole recipe.</p>`;
     html += `<h3 class="rx-h3">Instructions</h3><p>${src ? `The steps are on the recipe’s own page: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.src || hostOf(src))} ↗</a>` : 'This recipe has no instructions.'}</p>`;
     html += `<p class="rx-credit">From the <a href="https://huggingface.co/datasets/datahiveai/recipes-with-nutrition" target="_blank" rel="noopener">recipes-with-nutrition</a> dataset (CC BY-NC 4.0).</p>`;
-    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button></div>`;
+    html += `<div class="btn-row rx-actions"><button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button>${admin && !hidden ? '<button class="btn danger" type="button" data-act="remove">Remove recipe</button>' : ''}</div>`;
   } else {
     const d = x.doc, sv = Math.max(1, num(d.servings) || 1), t = sumRows(d.ingredients);
     perServing = { p: t.p / sv, f: t.f / sv, c: t.c / sv, fb: t.fb / sv };
@@ -512,7 +613,7 @@ function renderDetail() {
     if (d.notes) html += `<h3 class="rx-h3">Notes</h3><p class="rx-notes">${esc(d.notes)}</p>`;
     const mine = u && (u.uid === (d.createdBy && d.createdBy.uid) || P.isAdmin(u));
     html += `<div class="btn-row rx-actions">
-      ${mine ? '<button class="btn" type="button" data-act="edit">Edit</button><button class="btn danger" type="button" data-act="delete">Delete</button>' : `<button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button>`}</div>`;
+      ${mine ? '<button class="btn" type="button" data-act="edit">Edit</button><button class="btn danger" type="button" data-act="delete">Delete</button>' : `<button class="btn" type="button" data-act="copy">${u ? 'Copy and edit' : 'Sign in to copy and edit'}</button>`}${admin && !hidden && !mine ? '<button class="btn danger" type="button" data-act="remove">Remove recipe</button>' : ''}</div>`;
   }
   html += '<div class="toast hidden" id="rxDetailToast"></div>';
   $('rxDetail').innerHTML = html;
@@ -541,7 +642,7 @@ function rowText(row) {
   return `${fmt(q)} ${row.u} ${name}`;
 }
 const shortName = n => P.shownName(n, '').replace(/,\s*(raw|unprepared)$/i, '');
- 
+
 function likeBtn(key, extra = '') {
   const v = myVote(key), n = likeCount(key), d = dislikeCount(key), signed = !!P.store.user;
   return `<p class="rx-likerow">${extra}<button class="rx-like${v === 1 ? ' on' : ''}" type="button" data-act="like" aria-pressed="${v === 1}" title="${signed ? 'Like' : 'Sign in to like'}">${HEART(v === 1)} ${n.toLocaleString()}<span class="rx-vl"> ${v === 1 ? 'Liked' : 'Like'}</span></button>
@@ -556,6 +657,7 @@ function stepsBtn(x) {
   return (x.doc.steps || []).length ? `<button class="rx-steps-btn" type="button" data-act="steps">${BOOK}Instructions</button>` : '';
 }
 $('rxDetail').addEventListener('click', async e => {
+  if ((e.target.closest('[data-fix], [data-fx], [data-fxk]')) && await onFix(e)) return;
   const mb = e.target.closest('[data-map]');
   if (mb) e.preventDefault();
   if (mb && current) {
@@ -572,6 +674,19 @@ $('rxDetail').addEventListener('click', async e => {
   if (!b || !current) return;
   const x = current, act = b.dataset.act;
   if (act === 'net') { netCarbs = !netCarbs; renderDetail(); return; }
+  if (act === 'remove' || act === 'restore') {
+    if (act === 'remove' && !confirm(`Remove “${x.kind === 'd' ? x.r.n : x.doc.name}”? Nobody else will see it, also after updates. You can restore it from PFC › Removed recipes.`)) return;
+    b.disabled = true;
+    try {
+      const f = { ...(fixOf(x.key) || {}) };
+      if (act === 'remove') f.hide = true; else delete f.hide;
+      delete f.by; delete f.at;
+      await saveFix(x.key, f);
+      if (listShown) renderList();
+      if (act === 'remove') closeRecipe(); else renderDetail();
+    } catch (err) { console.error(err); P.toast($('rxDetailToast'), 'Could not save: ' + err.message, true, 0); b.disabled = false; }
+    return;
+  }
   if (act === 'steps') { const h = $('rxStepsHead'); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (act === 'like' || act === 'dislike') {
     b.disabled = true;
@@ -598,6 +713,113 @@ $('rxDetail').addEventListener('click', async e => {
     } catch (err) { console.error(err); P.toast($('rxDetailToast'), `Delete failed: ${err.message}`, true, 0); }
   }
 });
+// ---------- admin: fix an ingredient (another food, values typed in, not counted) or add a missing one ----------
+const fixUi = { key: null, i: null, items: [], timer: null, seq: 0 };
+function fixPanel(it) {
+  const g = it ? it.g : '';
+  return `<div class="rx-fix" id="rxFix">
+    <label class="rx-fix-g">Weight <input type="number" id="rxFixG" min="0" step="any" inputmode="decimal" value="${g === '' ? '' : esc(r1(g))}"> g</label>
+    ${it ? '' : '<input type="text" id="rxFixT" placeholder="Ingredient as written, e.g. 2 cups flour" aria-label="Ingredient text">'}
+    <div class="rx-fix-sec"><b>Match to a food</b>
+      <input type="text" id="rxFixQ" placeholder="Search a food, e.g. flour" autocomplete="off" aria-label="Search a food">
+      <div class="rx-fix-list" id="rxFixList"></div></div>
+    <div class="rx-fix-sec"><b>Or type in its values</b> <span class="rx-small">for this weight</span>
+      <div class="rx-fix-vals"><label>Protein <input type="number" id="rxFixP" min="0" step="any" inputmode="decimal"> g</label><label>Fat <input type="number" id="rxFixF" min="0" step="any" inputmode="decimal"> g</label><label>Carbs <input type="number" id="rxFixC" min="0" step="any" inputmode="decimal"> g</label><label>Fiber <input type="number" id="rxFixFb" min="0" step="any" inputmode="decimal"> g</label></div>
+      <button class="btn primary" type="button" data-fx="vals">Use these values</button></div>
+    <div class="btn-row">${it && it.m && !it.fix ? '<button class="btn" type="button" data-fx="weight">Save weight only</button>' : ''}${it && it.fix && it.m && it.r !== 'none' ? '<button class="btn" type="button" data-fx="weight">Save weight only</button>' : ''}
+      ${it ? '<button class="btn" type="button" data-fx="none">Don’t count it</button>' : ''}
+      ${it && it.fix ? `<button class="btn danger" type="button" data-fx="undo">${it.add ? 'Remove this ingredient' : 'Undo fix'}</button>` : ''}
+      <button class="btn" type="button" data-fx="cancel">Cancel</button></div>
+    <p class="rx-small">Only admins see this. Fixes are kept apart from the recipe data, so updates don’t undo them.</p>
+  </div>`;
+}
+// which fix-entry key an ingredient row has: its number, or "+n" for an added one
+function fixKeyOf(x, i) {
+  const f = fixOf(x.key), it = x.shown && x.shown.ing[i];
+  if (!it) return null;
+  if (it.add) { const adds = Object.keys((f && f.ing) || {}).filter(k => k[0] === '+'); return adds[i - x.r.ing.length] || null; }
+  // the original row number with the same text (the order can differ after an update)
+  const j = x.r.ing[i] && x.r.ing[i].t === it.t ? i : x.r.ing.findIndex(o => o.t === it.t);
+  return j < 0 ? null : String(j);
+}
+async function applyFixEdit(x, i, val) {
+  const f = JSON.parse(JSON.stringify(fixOf(x.key) || {}));
+  f.ing = f.ing || {};
+  let k;
+  if (i === 'add') { k = '+' + (Math.max(-1, ...Object.keys(f.ing).filter(k => k[0] === '+').map(k => +k.slice(1))) + 1); }
+  else k = fixKeyOf(x, i);
+  if (k == null) throw new Error('This ingredient could not be found.');
+  if (val === null) delete f.ing[k]; else f.ing[k] = val;
+  if (!Object.keys(f.ing).length) delete f.ing;
+  if (f.ing) { const r = applyFix(x.r, f); f.tot = { p: r1(r.cm.p), f: r1(r.cm.f), c: r1(r.cm.c), fb: r1(r.cm.fb) }; } else delete f.tot;
+  delete f.by; delete f.at;
+  await saveFix(x.key, f);
+}
+function fixToast(msg, err) { P.toast($('rxDetailToast'), msg, err, err ? 0 : 3000); }
+async function runFixSearch(q) {
+  const seq = ++fixUi.seq, box = $('rxFixList');
+  if (!box) return;
+  if (q.trim().length < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="pk-note">Searching…</div>';
+  let items = [];
+  try { items = await findFoods(q); } catch (err) { if (seq === fixUi.seq) box.innerHTML = `<div class="pk-note err">Search failed: ${esc(err.message)}</div>`; return; }
+  if (seq !== fixUi.seq || !$('rxFixList')) return;
+  fixUi.items = items.filter(fd => !fd.so);
+  $('rxFixList').innerHTML = fixUi.items.length ? fixUi.items.map((fd, k) => `<button type="button" class="pk-item" data-fxk="${k}"><span class="pk-name">${esc(shortName(fd.n))}</span>
+    <span class="pk-sub">${esc(fd.v || sourceName(fd.ref))} · P ${fmt(fd.p)} · F ${fmt(fd.f)} · C ${fmt(fd.c)} g per 100 g</span></button>`).join('') : '<div class="pk-note">No food found. Try fewer words, or type in the values below.</div>';
+}
+$('rxDetail').addEventListener('input', e => {
+  if (e.target.id !== 'rxFixQ') return;
+  clearTimeout(fixUi.timer);
+  const q = e.target.value;
+  fixUi.timer = setTimeout(() => runFixSearch(q), 250);
+});
+async function onFix(e) {
+  const x = current;
+  if (!x || x.kind !== 'd') return false;
+  const open = e.target.closest('[data-fix]');
+  if (open) {
+    const i = open.dataset.fix === 'add' ? 'add' : +open.dataset.fix;
+    const same = fixUi.key === x.key && fixUi.i === i;
+    fixUi.key = same ? null : x.key; fixUi.i = same ? null : i; fixUi.items = [];
+    renderDetail();
+    if (!same) { const el = $('rxFix'); if (el) { el.scrollIntoView({ block: 'nearest' }); const t = $('rxFixT') || $('rxFixQ'); if (t) t.focus(); } }
+    return true;
+  }
+  const b = e.target.closest('[data-fx], [data-fxk]');
+  if (!b || !$('rxFix')) return false;
+  const i = fixUi.i, it = i === 'add' ? null : x.shown.ing[i];
+  const g = num($('rxFixG').value), t = it ? it.t : ($('rxFixT').value || '').trim();
+  const act = b.dataset.fx;
+  if (act === 'cancel') { fixUi.key = fixUi.i = null; renderDetail(); return true; }
+  let val;
+  if (b.dataset.fxk != null) {
+    const fd = fixUi.items[+b.dataset.fxk];
+    if (!fd) return true;
+    val = { t, g, food: { ref: fd.ref, n: fd.n, p: r1(num(fd.p) * 10) / 10, f: r1(num(fd.f) * 10) / 10, c: r1(num(fd.c) * 10) / 10, fb: r1(num(fd.fb) * 10) / 10, ...(fd.w ? { w: fd.w, s: fd.s || null } : {}) } };
+  } else if (act === 'vals') {
+    const pv = $('rxFixP').value, fv = $('rxFixF').value, cv = $('rxFixC').value;
+    if (pv === '' && fv === '' && cv === '') { fixToast('Type in protein, fat or carbs first.', true); return true; }
+    const per = g > 0 ? 100 / g : 1;   // no weight: the values count as they are (weight 100 g)
+    const c = num(cv), fb = Math.min(num($('rxFixFb').value), c);
+    val = { t, g: g > 0 ? g : 100, food: { ref: 'manual', n: 'Entered by hand', p: num(pv) * per, f: num(fv) * per, c: c * per, fb: fb * per } };
+  } else if (act === 'none') val = { t, g, none: true };
+  else if (act === 'weight') {
+    if (!(g > 0)) { fixToast('Type in a weight first.', true); return true; }
+    val = { t, g, food: { ref: it.r, n: it.m, p: it.p, f: it.f, c: it.c, fb: it.fb || 0, ...(it.w ? { w: it.w, s: it.s || null } : {}) } };
+  } else if (act === 'undo') val = null;
+  else return true;
+  if (val && !val.t) { fixToast('Type in the ingredient as written first.', true); return true; }
+  if (val && i === 'add' && !(num(val.g) > 0)) { fixToast('Type in a weight first.', true); return true; }
+  b.disabled = true;
+  try {
+    await applyFixEdit(x, i, val);
+    fixUi.key = fixUi.i = null;
+    if (current === x) { renderDetail(); fixToast('Saved.'); }
+    if (listShown) renderList();
+  } catch (err) { console.error(err); fixToast('Could not save: ' + err.message, true); b.disabled = false; }
+  return true;
+}
 function copyOfDataset(r) {
   return { name: r.n, servings: r.sv, timeMin: null, steps: [], equipment: [], notes: '', photos: [],
     basedOn: { kind: 'dataset', id: r.id, n: r.n, u: r.u || '' },
@@ -609,7 +831,7 @@ function copyOfCommunity(d) {
   const { id: _i, createdBy: _c, createdAt: _a, updatedBy: _b, updatedAt: _u, photos: _p, thumb: _t, ...rest } = d;
   return { ...JSON.parse(JSON.stringify(rest)), photos: [], basedOn: { kind: 'community', id: d.id, n: d.name, u: '' } };
 }
- 
+
 // =====================================================================
 // Editor (add or change a recipe; needs a Google sign-in)
 // =====================================================================
@@ -670,7 +892,7 @@ function closeEditor() {
 }
 // Cancel goes back to the recipe the editor was opened from (its address is still in the URL)
 $('rxEdCancel').addEventListener('click', () => { if (!ed.busy) { closeEditor(); syncFromUrl(); } });
- 
+
 function renderEditor() {
   renderRows(); renderSteps(); renderEquipment(); renderPhotos(); renderTotals();
 }
@@ -749,7 +971,7 @@ $('rxEdAddRow').addEventListener('click', () => {
   const inputs = $('rxEdRows').querySelectorAll('.ed-food-input'); inputs[inputs.length - 1].focus();
 });
 $('rxEdServings').addEventListener('input', renderTotals);
- 
+
 // ---------- food picker (search the app's foods while typing an ingredient) ----------
 const picker = $('rxPicker');
 let pick = { i: -1, timer: null, seq: 0, items: [] };
@@ -798,7 +1020,7 @@ picker.addEventListener('click', e => {
   if (rowEl && row.food) rowEl.querySelector('.ed-q').focus();
 });
 document.addEventListener('click', e => { if (!picker.classList.contains('hidden') && !e.target.closest('.ed-food')) hidePicker(); });
- 
+
 // foods: the app's own list (Firebase), then USDA, Open Food Facts and restaurant menus (Cloudflare, or foods.js)
 async function findFoods(q) {
   const words = norm(q).split(/\s+/).filter(Boolean);
@@ -845,7 +1067,7 @@ async function findFoods(q) {
   };
   return out.sort((a, b) => score(b) - score(a)).slice(0, 25);
 }
- 
+
 // ---------- steps, equipment ----------
 function renderSteps() {
   $('rxEdSteps').innerHTML = ed.steps.map((s, i) => `<div class="ed-step"><span class="ed-step-n">${i + 1}</span>
@@ -873,7 +1095,7 @@ $('rxEdAddEquip').addEventListener('click', () => {
   if (ed.equipment.length >= MAX_EQUIPMENT) return;
   ed.equipment.push({ n: '', u: '' }); renderEquipment(); const t = $('rxEdEquip').querySelectorAll('input[data-k="n"]'); t[t.length - 1].focus();
 });
- 
+
 // ---------- photos: shrunk in the browser and kept in Firestore (one document per photo, under 1 MB) ----------
 function renderPhotos() {
   $('rxEdPhotos').innerHTML = ed.photos.map((ph, i) => `<span class="ed-photo"><img src="${esc(ph.data)}" alt=""><button class="icon-x" type="button" data-del-photo="${i}" aria-label="Remove photo">×</button></span>`).join('');
@@ -920,7 +1142,7 @@ async function thumbOf(ph) {
   const img = ph.img || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = ph.data; });
   return shrink(img, 360, 38000) || shrink(img, 220, 38000);
 }
- 
+
 // ---------- save ----------
 $('rxEdSave').addEventListener('click', async () => {
   if (ed.busy) return;
@@ -981,7 +1203,7 @@ $('rxEdSave').addEventListener('click', async () => {
     ed.busy = false; $('rxEdSave').disabled = false; $('rxEdSave').textContent = 'Save';
   }
 });
- 
+
 $('rxAdd').addEventListener('click', async () => {
   // shown only when signed in (signing in is the link at the top of the page)
   try { if (!await P.requireUser()) return; } catch (err) { alert(err.message); return; }
@@ -993,7 +1215,7 @@ document.addEventListener('keydown', e => {
   if (!edSheet.classList.contains('hidden')) { if (!ed.busy && confirm('Close without saving?')) closeEditor(); return; }
   if (!sheet.classList.contains('hidden')) closeRecipe();
 });
- 
+
 // =====================================================================
 // Hooks called by foods_config.js
 // =====================================================================
@@ -1016,4 +1238,3 @@ window.PFC_RECIPES.onAccount();
 // foods_config.js opened the first tab before this file ran
 if (!$('tab-recipes').classList.contains('hidden')) window.PFC_RECIPES.onTab('recipes');
 })();
- 
