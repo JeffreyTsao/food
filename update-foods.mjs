@@ -1054,7 +1054,7 @@ const RX_FLUFF = new Set(['fresh', 'freshly', 'chopped', 'minced', 'diced', 'sli
   'room', 'temperature', 'cold', 'warm', 'hot', 'softened', 'melted', 'divided', 'optional', 'garnish', 'serving', 'needed', 'more', 'plus', 'such', 'as', 'like', 'store', 'bought',
   'homemade', 'storebought', 'frying', 'deep', 'cooking', 'spray', 'nonstick', 'wedge', 'ripe', 'leaf', 'baby', 'young', 'roughly', 'coarsely', 'torn', 'very',
   'unsalted', 'salted', 'granulated', 'allpurpose', 'all', 'purpose', 'regular', 'natural', 'raw', 'leftover', 'day', 'old', 'stale',
-  'floret', 'fillet', 'filet', 'kernel', 'strip', 'chunk', 'cube', 'slice', 'ring', 'half', 'sprig', 'stalk', 'rib', 'clove', 'bulb', 'wedge', 'segment', 'zest', 'juice']);
+  'floret', 'fillet', 'filet', 'kernel', 'strip', 'chunk', 'cube', 'slice', 'ring', 'half', 'sprig', 'stalk', 'rib', 'clove', 'bulb', 'wedge', 'segment', 'zest']);
 // "lemon zest"/"lemon juice" are handled by the alias list before these words are dropped
 // words in a food's name that make it a worse pick unless the ingredient says them too
 const RX_AVOID = ['canned', 'frozen', 'dehydrated', 'babyfood', 'fast', 'restaurant', 'imitation', 'low', 'reduced', 'nonfat', 'lite', 'light', 'diet', 'sweetened', 'mix',
@@ -1066,6 +1066,7 @@ const RX_COOK = new Set(['cooked', 'boiled', 'roasted', 'baked', 'fried', 'grill
 // common recipe words -> the app food to use. A value can be one name or a list (the first one in foods.js wins); names are compared
 // without punctuation, and a missing name falls back to a food that has all its words. Names that still find nothing are reported.
 const RX_NONE = 'No protein, fat or carbs (used for colour or aroma)';
+const RX_FRESH_HERB = 'Fresh herb (values of fresh basil)';
 const RX_ALIASES = {
   'salt': 'Salt, table', 'sea salt': 'Salt, table', 'kosher salt': 'Salt, table', 'table salt': 'Salt, table', 'salt and pepper': 'Salt, table', 'coarse salt': 'Salt, table',
   'water': 'Beverages, water, tap, drinking', 'ice': 'Beverages, water, tap, drinking', 'ice water': 'Beverages, water, tap, drinking', 'boiling water': 'Beverages, water, tap, drinking',
@@ -1103,6 +1104,18 @@ const RX_ALIASES = {
   'salad leaves': ['Lettuce, green leaf, raw'], 'mixed salad leaves': ['Lettuce, green leaf, raw'], 'mixed salad greens': ['Lettuce, green leaf, raw'], 'salad greens': ['Lettuce, green leaf, raw'], 'mixed greens': ['Lettuce, green leaf, raw'], 'spring mix': ['Lettuce, green leaf, raw'],
   'pineapple juice': ['Pineapple juice, canned or bottled, unsweetened, without added ascorbic acid'], 'cranberry juice': ['Cranberry juice, unsweetened', 'Cranberry juice cocktail, bottled'], 'pomegranate juice': ['Pomegranate juice, bottled'],
   'grapefruit juice': ['Grapefruit juice, white, raw', 'Grapefruit juice, pink, raw'], 'grape juice': ['Grape juice, canned or bottled, unsweetened, without added ascorbic acid'], 'apple juice': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid'],
+  'unsweetened shredded coconut': ['Nuts, coconut meat, dried (desiccated), not sweetened'], 'shredded unsweetened coconut': ['Nuts, coconut meat, dried (desiccated), not sweetened'],
+  'unsweetened coconut': ['Nuts, coconut meat, dried (desiccated), not sweetened'], 'desiccated coconut': ['Nuts, coconut meat, dried (desiccated), not sweetened'], 'unsweetened coconut flakes': ['Nuts, coconut meat, dried (desiccated), not sweetened'],
+  'coconut flakes': ['Nuts, coconut meat, dried (desiccated), not sweetened'], 'flaked coconut': ['Nuts, coconut meat, dried (desiccated), sweetened, flaked, packaged'], 'sweetened shredded coconut': ['Nuts, coconut meat, dried (desiccated), sweetened, flaked, packaged'], 'sweetened flaked coconut': ['Nuts, coconut meat, dried (desiccated), sweetened, flaked, packaged'],
+  'ground mustard': 'Spices, mustard seed, ground', 'mustard seed': 'Spices, mustard seed, ground', 'mustard seeds': 'Spices, mustard seed, ground',
+  'rice vinegar': 'Vinegar, cider', 'rice wine vinegar': 'Vinegar, cider', 'unseasoned rice vinegar': 'Vinegar, cider',
+  'fruit juice': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid'], 'mango chutney': ['Jams and preserves'], 'chutney': ['Jams and preserves'],
+  'cherry juice': ['Cherry juice, tart', 'Apple juice, canned or bottled, unsweetened, without added ascorbic acid'], 'tart cherry juice': ['Cherry juice, tart', 'Apple juice, canned or bottled, unsweetened, without added ascorbic acid'],
+  'vanilla essence': 'Vanilla extract', 'peppermint extract': 'Vanilla extract', 'coconut extract': 'Vanilla extract', 'almond extract': 'Vanilla extract', 'lemon extract': 'Vanilla extract', 'orange extract': 'Vanilla extract',
+  'freshly squeezed orange juice': ['Orange juice, raw'], 'fresh orange juice': ['Orange juice, raw'], 'blood orange juice': ['Orange juice, raw'], 'key lime juice': ['Lime juice, raw'], 'fresh lime juice': ['Lime juice, raw'],
+  'unsweetened apple juice': ['Apple juice, canned or bottled, unsweetened, without added ascorbic acid'], 'unsweetened pineapple juice': ['Pineapple juice, canned or bottled, unsweetened, without added ascorbic acid'],
+  'fresh grapefruit juice': ['Grapefruit juice, white, raw', 'Grapefruit juice, pink, raw'], 'mango juice': ['Mango nectar, canned'], 'mango nectar': ['Mango nectar, canned'],
+  'fresh sage': RX_FRESH_HERB, 'fresh sage leaves': RX_FRESH_HERB, 'sage leaves': RX_FRESH_HERB, 'sage sprigs': RX_FRESH_HERB, 'chopped fresh sage': RX_FRESH_HERB, 'fresh chopped sage': RX_FRESH_HERB, 'fresh tarragon': RX_FRESH_HERB, 'fresh tarragon leaves': RX_FRESH_HERB, 'tarragon leaves': RX_FRESH_HERB, 'tarragon sprigs': RX_FRESH_HERB, 'chopped fresh tarragon': RX_FRESH_HERB, 'fresh chopped tarragon': RX_FRESH_HERB, 'fresh marjoram': RX_FRESH_HERB, 'fresh marjoram leaves': RX_FRESH_HERB, 'marjoram leaves': RX_FRESH_HERB, 'marjoram sprigs': RX_FRESH_HERB, 'chopped fresh marjoram': RX_FRESH_HERB, 'fresh chopped marjoram': RX_FRESH_HERB, 'fresh lovage': RX_FRESH_HERB, 'fresh lovage leaves': RX_FRESH_HERB, 'lovage leaves': RX_FRESH_HERB, 'lovage sprigs': RX_FRESH_HERB, 'chopped fresh lovage': RX_FRESH_HERB, 'fresh chopped lovage': RX_FRESH_HERB, 'fresh sorrel': RX_FRESH_HERB, 'fresh sorrel leaves': RX_FRESH_HERB, 'sorrel leaves': RX_FRESH_HERB, 'sorrel sprigs': RX_FRESH_HERB, 'chopped fresh sorrel': RX_FRESH_HERB, 'fresh chopped sorrel': RX_FRESH_HERB, 'fresh chervil': RX_FRESH_HERB, 'fresh chervil leaves': RX_FRESH_HERB, 'chervil leaves': RX_FRESH_HERB, 'chervil sprigs': RX_FRESH_HERB, 'chopped fresh chervil': RX_FRESH_HERB, 'fresh chopped chervil': RX_FRESH_HERB, 'fresh savory': RX_FRESH_HERB, 'fresh savory leaves': RX_FRESH_HERB, 'savory leaves': RX_FRESH_HERB, 'savory sprigs': RX_FRESH_HERB, 'chopped fresh savory': RX_FRESH_HERB, 'fresh chopped savory': RX_FRESH_HERB, 'fresh thai basil': RX_FRESH_HERB, 'fresh thai basil leaves': RX_FRESH_HERB, 'thai basil leaves': RX_FRESH_HERB, 'thai basil sprigs': RX_FRESH_HERB, 'chopped fresh thai basil': RX_FRESH_HERB, 'fresh chopped thai basil': RX_FRESH_HERB, 'fresh holy basil': RX_FRESH_HERB, 'fresh holy basil leaves': RX_FRESH_HERB, 'holy basil leaves': RX_FRESH_HERB, 'holy basil sprigs': RX_FRESH_HERB, 'chopped fresh holy basil': RX_FRESH_HERB, 'fresh chopped holy basil': RX_FRESH_HERB, 'fresh lemon balm': RX_FRESH_HERB, 'fresh lemon balm leaves': RX_FRESH_HERB, 'lemon balm leaves': RX_FRESH_HERB, 'lemon balm sprigs': RX_FRESH_HERB, 'chopped fresh lemon balm': RX_FRESH_HERB, 'fresh chopped lemon balm': RX_FRESH_HERB, 'fresh shiso': RX_FRESH_HERB, 'fresh shiso leaves': RX_FRESH_HERB, 'shiso leaves': RX_FRESH_HERB, 'shiso sprigs': RX_FRESH_HERB, 'chopped fresh shiso': RX_FRESH_HERB, 'fresh chopped shiso': RX_FRESH_HERB, 'fresh perilla': RX_FRESH_HERB, 'fresh perilla leaves': RX_FRESH_HERB, 'perilla leaves': RX_FRESH_HERB, 'perilla sprigs': RX_FRESH_HERB, 'chopped fresh perilla': RX_FRESH_HERB, 'fresh chopped perilla': RX_FRESH_HERB,
   'vanilla bean': 'Vanilla extract', 'vanilla beans': 'Vanilla extract', 'vanilla pod': 'Vanilla extract', 'vanilla bean paste': 'Vanilla extract',
   'vanilla': 'Vanilla extract', 'vanilla extract': 'Vanilla extract', 'pure vanilla extract': 'Vanilla extract',
   'parmesan': 'Cheese, parmesan, grated', 'parmesan cheese': 'Cheese, parmesan, grated', 'parmigiano-reggiano': 'Cheese, parmesan, grated', 'parmigiano reggiano': 'Cheese, parmesan, grated',
@@ -1262,11 +1275,15 @@ function rxIndex(common, usda) {
   for (const r of rows) for (const t of r.toks) (byTok.get(t) || byTok.set(t, []).get(t)).push(r);
   // aliases can point at RX_NONE: things used for colour or aroma that add no protein, fat or carbs (never found by word matching)
   byName.set(normText(RX_NONE), { ref: 'none', n: RX_NONE, p: 0, f: 0, c: 0, fb: 0, w: null, s: null, toks: new Set(), head: new Set() });
+  // fresh herbs the food list only has dried (sage, tarragon, marjoram…): fresh basil's values are much closer than the dried spice's
+  const basil = byName.get(normText('Basil, fresh'));
+  if (basil) byName.set(normText(RX_FRESH_HERB), { ...basil, ref: basil.ref, n: RX_FRESH_HERB, toks: new Set(), head: new Set() });
   // each alias -> the first of its names that is in this foods.js. Names are compared without punctuation, so
   // "Bread crumbs, dry" and "Bread, crumbs, dry" are the same; if none is there, a food whose name has all the words of the first one
   const bySquash = new Map();
   for (const r of rows) { const k = rxSquash(r.n); if (!bySquash.has(k) || r.common) bySquash.set(k, r); }
   bySquash.set(rxSquash(RX_NONE), byName.get(normText(RX_NONE)));
+  if (byName.get(normText(RX_FRESH_HERB))) bySquash.set(rxSquash(RX_FRESH_HERB), byName.get(normText(RX_FRESH_HERB)));
   const aliasRow = new Map(), missing = [], seen = new Map();
   const resolve = names => {
     for (const n of names) { const r = byName.get(normText(n)) || bySquash.get(rxSquash(n)); if (r) return r; }
@@ -1329,6 +1346,8 @@ function rxMatch(idx, food) {
   for (const r of cands) {
     // at least half of the ingredient's words must be in the food's name ("mystery paste" is not "almond paste")
     if (core.filter(w => r.toks.has(w)).length * 2 < core.length) continue;
+    // "clam juice" is not "lemon juice": a form word (juice, oil, paste…) alone is not enough
+    if (RX_FORM_SET.has(head) && core.length > 1 && !core.some(w => w !== head && r.toks.has(w))) continue;
     let s = 0;
     if (r.head.has(head)) s += 8; else s -= 2;
     if (r.first === head) s += 2;
@@ -1360,7 +1379,7 @@ const RX_UNITS = [
 const RX_FRAC = { '½': 0.5, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 0.25, '¾': 0.75, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875, '⅕': 0.2 };
 // "2 cups rice", "1 1/2 tbsp oil", "½ cup sugar", "2-3 tablespoons butter", "1 (14 oz) can" (the can's size is not used) → { q, unit }
 function rxAmount(text) {
-  let s = String(text || '').trim().replace(/^[*•·\-–—+>\s]+/, '').replace(/[½⅓⅔¼¾⅛⅜⅝⅞⅕]/g, m => ' ' + RX_FRAC[m]).replace(/^\s+/, '').replace(/(\d)\s+(0\.\d+)/, (m, a, b) => String(+a + +b));
+  let s = String(text || '').trim().replace(/^[*•·\-–—+>\s]+/, '').replace(/^(\d+)\s*[-–]\s*(?=\d+\/\d+|[½⅓⅔¼¾⅛⅜⅝⅞⅕])/, '$1 ').replace(/[½⅓⅔¼¾⅛⅜⅝⅞⅕]/g, m => ' ' + RX_FRAC[m]).replace(/^\s+/, '').replace(/(\d)\s+(0\.\d+)/, (m, a, b) => String(+a + +b));
   const num = '(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?)';
   const m = s.match(new RegExp('^' + num + '(?:\\s*(?:-|to|or)\\s*' + num + ')?\\s*'));
   if (!m) return null;
@@ -1397,6 +1416,15 @@ function rxDensity(r) {
 function rxWeightCheck(text, g, r, sure = true) {
   const a = rxAmount(text);
   if (!a || !a.unit) return null;
+  // an amount in brackets that fits the weight settles it: "6.25 cup (8 fl oz) water" = 237 g, "1 cup (170 grams) blueberries"
+  for (const pm of String(text).matchAll(/\(([^)]*)\)/g)) {
+    for (const part of pm[1].split(/\bor\b|\/|;|,/)) {
+      const b = rxAmount(part.trim());
+      if (!b || !b.unit) continue;
+      const bg = RX_MASS_G[b.unit] ? b.q * RX_MASS_G[b.unit] : RX_VOL_ML[b.unit] ? b.q * RX_VOL_ML[b.unit] * (rxDensity(r) || 1) : null;
+      if (bg && g > 0 && g / bg > 0.6 && g / bg < 1.7) return null;
+    }
+  }
   if (RX_MASS_G[a.unit]) {
     const exp = a.q * RX_MASS_G[a.unit];
     if (a.unit === 'oz') { const d = rxDensity(r); if (d && Math.abs(Math.log(g / (a.q * RX_VOL_ML.floz * d))) < Math.log(1.5)) return null; }  // "8 oz milk" may mean fluid ounces
@@ -1423,16 +1451,19 @@ function rxWeightCheck(text, g, r, sure = true) {
 const RX_NO_MACROS = /^(water|salt|pepper|black pepper|white pepper|salt pepper|salt black pepper|cooking spray|nonstick spray|nonstick cooking spray|cubes|ice cubes|baking soda|cream of tartar)?$/;
 // the dataset's food name sometimes drops the form the text gives: "pineapple" for "1 cup pineapple juice", "coconut" for "coconut milk"
 const RX_FORMS = 'juice|leaves|leaf|paste|powder|extract|zest|peel|seeds|oil|sauce|aminos|flakes|petals|kernels|chips|syrup|milk|cream|water|butter|flour|vinegar|wine|liqueur|nectar|concentrate|jam|jelly|puree|stock|broth|sugar|meal|bran|germ';
+const RX_FORM_SET = new Set(RX_FORMS.split('|').map(w => rxSing(w)));
 function rxFoodFromText(food, text) {
   if (!food || !text) return food;
   const f = normText(food), t = normText(text);
   if (new RegExp('\\b(' + RX_FORMS + ')$').test(f)) return food;
-  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = t.match(new RegExp('\\b' + esc + 's?\\s+(' + RX_FORMS + ')\\b'));
-  return m ? food + ' ' + m[1] : food;
+  // the food as the text spells it: "oranges" → "orange juice", "cherries" → "cherry juice"
+  const forms = [...new Set([f, f.replace(/ies$/, 'y'), f.replace(/es$/, ''), f.replace(/s$/, '')])].filter(Boolean)
+    .map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const m = t.match(new RegExp('\\b(' + forms.join('|') + ')(es|s)?\\s+(' + RX_FORMS + ')\\b'));
+  return m ? m[1] + ' ' + m[3] : food;
 }
 // a word match must name the ingredient's main food (its last word before any comma): "long grain rice" → "rice"
-const RX_HEAD_SKIP = new Set(['raw', 'fresh', 'dried', 'chopped', 'sliced', 'diced', 'minced', 'cooked', 'large', 'small', 'medium', 'whole', 'ground', 'optional', 'taste', 'divided', 'packed', 'peeled', 'grated', 'shredded', 'frozen', 'canned', 'organic', 'plain', 'unsalted', 'salted', 'to', 'for', 'and', 'or', 'of', 'the', 'a']);
+const RX_HEAD_SKIP = new Set(['leaf', 'sprig', 'fillet', 'filet', 'floret', 'stalk', 'stem', 'piece', 'raw', 'fresh', 'dried', 'chopped', 'sliced', 'diced', 'minced', 'cooked', 'large', 'small', 'medium', 'whole', 'ground', 'optional', 'taste', 'divided', 'packed', 'peeled', 'grated', 'shredded', 'frozen', 'canned', 'organic', 'plain', 'unsalted', 'salted', 'to', 'for', 'and', 'or', 'of', 'the', 'a']);
 function rxMatchDoubt(food, m) {
   if (!m || m.how !== 'words') return null;
   const words = rxWords(rxStripFlavour(rxClean(food)).split(',')[0]).filter(w => !RX_HEAD_SKIP.has(w) && !/^\d/.test(w));
@@ -1550,7 +1581,7 @@ function rxRecipe(row, idx, unmatched) {
   const have = new Set(ing.map(it => norm(it.t)));
   const miss = rxList(row.ingredient_lines).map(l => String(l).trim()).filter(l => {
     const n = norm(l);
-    return n && /[a-z]{3}/.test(n) && !/:\s*$/.test(l) && !have.has(n) && !/^(for the|optional|garnish|to serve|serving|equipment|special equipment)\b/.test(n) && !/\b(recipe follows|see recipe|for serving|to serve|for garnish|parchment|skewers?|foil|toothpicks?|kitchen twine|cheesecloth)\b/.test(n)
+    return n && /[a-z]{3}/.test(n) && !/:\s*$/.test(l) && !have.has(n) && !/^(for the|optional|garnish|to serve|serving|equipment|special equipment)\b/.test(n) && !/\b(recipe follows|see recipe|for serving|to serve|for garnish|parchment|skewers?|foil|toothpicks?|kitchen twine|cheesecloth)\b/.test(n) && !/^(serves|makes|yield|ingredient info|alternatively)\b|\bunavailable\b|^(dressing|citrus|sauce|marinade|topping|filling|crust|glaze|garnish|for the \w+)$/.test(n)
       && !RX_NO_MACROS.test(n.replace(/^[\d\s]+/, '').replace(/\b(cups?|tablespoons?|teaspoons?|tbsp|tsp|pinch|dash|a|of|cold|warm|hot|boiling|ice|filtered|fine|coarse|freshly|ground|kosher|sea|to taste|as needed|plus more|for|the|and)\b/g, ' ').replace(/\s+/g, ' ').trim());
   });
   const wBad = ing.some(it => it.wq), mBad = wAll > 0 && qcM / wAll > 0.1;
